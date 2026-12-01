@@ -1,0 +1,3 @@
+# CF Pages 反向代理：把 /api 请求转发到 Render 后端，保持前后端同源
+# 部署后如果 Render 服务名不同，把域名改成实际的 https://<服务名>.onrender.com
+/api/* https://fund-monitor-api-w9u8.onrender.com/api/:splat 200

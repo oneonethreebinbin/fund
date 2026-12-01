@@ -31,6 +31,18 @@ let unauthorizedFired = false;
 
 const TOKEN_KEY = 'fund_monitor_token';
 
+/**
+ * API 基地址：默认空串（同源相对路径，本地走 vite 代理）。
+ * 部署到 CF Pages 时设置 VITE_API_BASE=https://<后端>.onrender.com 跨域直连后端，
+ * 不依赖 Pages 的 _redirects 代理（新版构建系统对外部 200 代理不生效）。
+ */
+const API_BASE: string = import.meta.env.VITE_API_BASE ?? '';
+
+/** 拼接 API 完整地址：API_BASE 为空时退化为同源相对路径 */
+export function apiUrl(path: string): string {
+  return new URL(API_BASE + path, window.location.origin).toString();
+}
+
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
@@ -51,7 +63,7 @@ interface RequestOptions {
 
 /** 类型化 fetch 封装：统一 token、错误映射、超时；4xx 不重试 */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const url = new URL(path, window.location.origin);
+  const url = new URL(apiUrl(path));
   for (const [k, v] of Object.entries(options.query ?? {})) {
     if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
   }
@@ -65,7 +77,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const timer = setTimeout(() => controller.abort(), options.timeout ?? 15000);
   let res: Response;
   try {
-    res = await fetch(url.pathname + url.search, {
+    res = await fetch(url.toString(), {
       method: options.method ?? 'GET',
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,

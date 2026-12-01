@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue';
-import { getToken } from '@/api/http';
+import { getToken, apiUrl } from '@/api/http';
 import type { MarketSnapshotDTO } from '@/api/types';
 
 /**
@@ -29,7 +29,7 @@ export function useMarketStream() {
     const token = getToken();
     if (!token) return;
     source?.close();
-    source = new EventSource(`/api/market/stream?token=${encodeURIComponent(token)}`);
+    source = new EventSource(apiUrl(`/api/market/stream?token=${encodeURIComponent(token)}`));
     source.onopen = () => {
       connected.value = true;
       failStreak = 0;

@@ -1,4 +1,4 @@
-import { request, getToken } from './http';
+import { request, getToken, apiUrl } from './http';
 import type {
   AddFundResultDTO, AlertDTO, AlertEventDTO, AnalyticsDTO, AuthResponseDTO, BenchmarkSeriesDTO, ConcentrationDTO, DashboardDTO,
   DcaGenerateResultDTO, DcaOrderDTO, DcaPlanDTO, DigestDTO,
@@ -8,7 +8,7 @@ import type {
 /** 二进制下载：CSV 导出走原生 fetch，避免 JSON 解析 */
 async function downloadCsv(path: string, filename: string): Promise<void> {
   const token = getToken();
-  const res = await fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const res = await fetch(apiUrl(path), { headers: token ? { Authorization: `Bearer ${token}` } : {} });
   if (!res.ok) throw new Error('导出失败');
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);

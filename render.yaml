@@ -20,8 +20,9 @@ services:
       # CORS_ORIGIN 填前端域名（如 https://xxx.pages.dev）
       - key: DATABASE_URL
         sync: false
+      # 前端域名（CF Pages）；本地开发 origin 由 .env 单独配置
       - key: CORS_ORIGIN
-        sync: false
+        value: https://fund-51v.pages.dev
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_EXPIRES_IN
