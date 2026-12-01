@@ -1,0 +1,100 @@
+import { pool } from '../../db/pool.js';
+import type { TransactionType } from '../../contracts/index.js';
+
+export interface TxRow {
+  id: number;
+  fund_code: string;
+  fund_name: string;
+  type: TransactionType;
+  shares: string;
+  amount: string;
+  fee: string;
+  trade_date: Date;
+  settle_date: Date | null;
+  account_id: string;
+  note: string | null;
+}
+
+export interface TxInput {
+  userId: number;
+  fundCode: string;
+  type: TransactionType;
+  shares: number;
+  amount: number;
+  fee: number;
+  tradeDate: string;
+  settleDate?: string;
+  accountId?: string;
+  note?: string;
+}
+
+export const transactionsRepository = {
+  async create(input: TxInput): Promise<{ id: number }> {
+    const { rows } = await pool.query<{ id: number }>(
+      `INSERT INTO transactions (user_id, fund_code, type, shares, amount, fee, trade_date, settle_date, account_id, note)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+      [input.userId, input.fundCode, input.type, input.shares, input.amount, input.fee, input.tradeDate, input.settleDate ?? null, input.accountId ?? 'default', input.note ?? null]
+    );
+    return { id: rows[0]!.id };
+  },
+
+  /** 流水分页：可按基金、账户筛选 */
+  async listByUser(
+    userId: number,
+    fundCode: string | null,
+    accountId: string | null,
+    limit: number,
+    offset: number
+  ): Promise<{ rows: TxRow[]; total: number }> {
+    const conds = ['t.user_id = $1'];
+    const params: unknown[] = [userId];
+    if (fundCode) {
+      params.push(fundCode);
+      conds.push(`t.fund_code = $${params.length}`);
+    }
+    if (accountId) {
+      params.push(accountId);
+      conds.push(`t.account_id = $${params.length}`);
+    }
+    const where = `WHERE ${conds.join(' AND ')}`;
+    const { rows } = await pool.query<TxRow>(
+      `SELECT t.id, t.fund_code, f.name AS fund_name, t.type,
+              t.shares::text, t.amount::text, t.fee::text,
+              t.trade_date, t.settle_date, t.account_id, t.note
+       FROM transactions t JOIN funds f ON f.code = t.fund_code
+       ${where}
+       ORDER BY t.trade_date DESC, t.id DESC
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, limit, offset]
+    );
+    const totalRes = await pool.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM transactions t ${where}`,
+      params
+    );
+    return { rows, total: Number(totalRes.rows[0]?.count ?? 0) };
+  },
+
+  async listAllByUser(userId: number): Promise<TxRow[]> {
+    const { rows } = await pool.query<TxRow>(
+      `SELECT t.id, t.fund_code, f.name AS fund_name, t.type,
+              t.shares::text, t.amount::text, t.fee::text,
+              t.trade_date, t.settle_date, t.account_id, t.note
+       FROM transactions t JOIN funds f ON f.code = t.fund_code
+       WHERE t.user_id = $1
+       ORDER BY t.fund_code, t.trade_date, t.id`,
+      [userId]
+    );
+    return rows;
+  },
+
+  /** 该用户用过的账户清单 */
+  async listAccounts(userId: number): Promise<{ accountId: string; count: string }[]> {
+    const { rows } = await pool.query<{ accountId: string; count: string }>(
+      `SELECT account_id AS "accountId", COUNT(*)::text AS count
+       FROM transactions WHERE user_id = $1
+       GROUP BY account_id ORDER BY account_id`,
+      [userId]
+    );
+    return rows;
+  },
+};

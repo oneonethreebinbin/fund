@@ -1,0 +1,28 @@
+# Render 一键部署配置：https://dashboard.render.com/new → Blueprint
+# 免费档说明：plan: free 每月约 750 小时，只能跑这一个服务；
+# 请配合 UptimeRobot / cron-job.org 每 5-10 分钟 ping /health 防休眠。
+services:
+  - type: web
+    name: fund-monitor-api
+    runtime: docker
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: ./server
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: EMBED_WORKER
+        value: "true" # 单进程模式：API 进程内嵌定时调度器
+      - key: NODE_ENV
+        value: production
+      # DATABASE_URL / CORS_ORIGIN 部署时在控制台填写：
+      # DATABASE_URL 必须用 Neon 的 UNPOOLED（direct）连接串（不含 -pooler 后缀）：
+      # 任务互斥锁用 pg_advisory_lock（会话级），PgBouncer 事务池化会破坏会话状态
+      # CORS_ORIGIN 填前端域名（如 https://xxx.pages.dev）
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
