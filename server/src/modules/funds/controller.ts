@@ -7,7 +7,13 @@ import { fundsService } from './service.js';
 import { fundsRepository } from './repository.js';
 import { pool } from '../../db/pool.js';
 import { NotFoundError } from '../../lib/errors.js';
+import { PERIOD_DAYS, windowStart, type FundPeriod } from '../../lib/periodWindow.js';
 import type { FundEstimateDTO } from '../../contracts/index.js';
+
+/** DB 的 date 列统一转 ISO 日期串，便于按字符串比较区间 */
+function isoDay(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
 
 export const fundsRouter = Router();
 fundsRouter.use(requireAuth);
@@ -78,17 +84,21 @@ fundsRouter.get(
   }),
   asyncHandler(async (req, res) => {
     const code = String(req.params.code);
-    const period = (req.query.period as '1m' | '3m' | '1y' | '3y') ?? '1y';
-    const days = period === '1m' ? 40 : period === '3m' ? 100 : period === '1y' ? 250 : 780;
+    const period = (req.query.period as FundPeriod) ?? '1y';
     const fund = await fundsRepository.getByCode(code);
     if (!fund) throw new NotFoundError(`基金 ${code}`);
-    const navRows = await fundsRepository.getNavSeriesAsc(code, days);
+    // 与 analytics 同一区间口径：按自然日回推，而不是按行数
+    const navAll = await fundsRepository.getNavSeriesAsc(code, 1300);
+    const lastNavDate = navAll.length ? isoDay(navAll[navAll.length - 1]!.nav_date) : null;
+    const since = lastNavDate ? windowStart(lastNavDate, PERIOD_DAYS[period]) : null;
+    const navRows = since ? navAll.filter((r) => isoDay(r.nav_date) >= since) : navAll;
     const bench = await fundsRepository.getBenchmark(code);
-    const idxRows = bench ? await fundsRepository.getIndexSeries(bench.indexCode, days) : [];
+    const idxAll = bench ? await fundsRepository.getIndexSeries(bench.indexCode, 1300) : [];
+    const idxRows = since ? idxAll.filter((r) => isoDay(r.trade_date) >= since) : idxAll;
 
     // 以首日归一化到 1.0，按日期对齐
-    const navMap = new Map(navRows.map((r) => [r.nav_date.toISOString().slice(0, 10), Number(r.unit_nav)]));
-    const idxMap = new Map(idxRows.map((r) => [r.trade_date.toISOString().slice(0, 10), Number(r.close)]));
+    const navMap = new Map(navRows.map((r) => [isoDay(r.nav_date), Number(r.unit_nav)]));
+    const idxMap = new Map(idxRows.map((r) => [isoDay(r.trade_date), Number(r.close)]));
     const dates = [...new Set([...navMap.keys(), ...idxMap.keys()])].sort();
     const firstNav = dates.length ? navMap.get(dates[0]!) : undefined;
     const firstIdx = dates.length ? idxMap.get(dates[0]!) : undefined;

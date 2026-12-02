@@ -1,10 +1,29 @@
+import Decimal from 'decimal.js';
 import { transactionsRepository } from '../transactions/repository.js';
 import { holdingsRepository } from './repository.js';
 import { pool } from '../../db/pool.js';
 import { buildLedgers, summarizeLedgers } from '../../lib/ledger.js';
 import type { ConcentrationDTO, ContributionItemDTO, HoldingsSummaryDTO, IndustryWeightDTO, MonthlyReturnDTO, PeriodReturnDTO, PortfolioPointDTO, PortfolioSeriesDTO, TopStockDTO, YearlyReturnDTO } from '../../contracts/index.js';
 
-export const SUMMARY_CALCULATION_VERSION = 'ledger-v1';
+export const SUMMARY_CALCULATION_VERSION = 'ledger-v2';
+
+/**
+ * 每只基金在「最新净值日之前」已持有的份额（Decimal）。
+ * 用流水重放一份剔除当日及以后成交的账本，得到当日盈亏该用的份额基数。
+ */
+export function buildSharesBeforeNav(
+  txRows: { fund_code: string; trade_date: Date; type: string; shares: string; amount: string; fee: string }[],
+  navMap: Map<string, { nav_date: Date }>
+): Map<string, Decimal> {
+  const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+  const navDayOf = new Map<string, string>();
+  for (const [code, nav] of navMap) navDayOf.set(code, isoDay(nav.nav_date));
+  const before = txRows.filter((r) => {
+    const navDay = navDayOf.get(r.fund_code);
+    return navDay === undefined ? true : isoDay(r.trade_date) < navDay;
+  });
+  return new Map([...buildLedgers(before)].map(([code, ledger]) => [code, ledger.shares]));
+}
 
 export const holdingsService = {
   /** 组合收益汇总：份额与成本由流水投影，市值以最新已验证净值计算；可按账户筛选 */
@@ -16,7 +35,14 @@ export const holdingsService = {
     ]);
     const txRows = accountId ? allTxRows.filter((r) => r.account_id === accountId) : allTxRows;
     const ledgers = buildLedgers(txRows);
-    const { positions, totalCost, totalValue, dayProfit, totalReturn, totalReturnPct } = summarizeLedgers(ledgers, navMap, fundMap);
+    /* 当日盈亏只看「最新净值日之前」就持有的份额：当日买入已按当日净值成交，不该再吃这一天的涨跌 */
+    const sharesBeforeNav = buildSharesBeforeNav(txRows, navMap);
+    const { positions, totalCost, totalValue, dayProfit, totalReturn, totalReturnPct } = summarizeLedgers(
+      ledgers,
+      navMap,
+      fundMap,
+      sharesBeforeNav
+    );
     return {
       asOfDate: positions[0]?.navDate ?? null,
       totalCost,

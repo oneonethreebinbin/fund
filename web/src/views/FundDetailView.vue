@@ -148,30 +148,66 @@ const latest = computed(() => {
   return items.length ? items[items.length - 1]! : null;
 });
 
-/* 走势图时间窗：时间选项就在这张图的标题行，选了就只画对应区间 */
-const PERIOD_DAYS: Record<Period, number> = { '1m': 31, '3m': 92, '1y': 366, '3y': 1096 };
+/* 我的持仓 · 当日盈亏
+   官方口径：净值日之前已持有的份额 × 当日净值涨跌（当日买入成交价就是当日净值，不重复计入）。
+   今天的官方净值要等当晚才披露，这段时间先用盘中估算折算，并明确标注「估算」。 */
+const dayInShanghai = (v: Date | string): string =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(
+    typeof v === 'string' ? new Date(v) : v
+  );
+
+const estDayProfit = computed<number | null>(() => {
+  const p = myPosition.value;
+  const e = estimate.value;
+  if (!p || !e || e.estChangePct === null || !e.asOf || p.marketValue === null) return null;
+  const today = dayInShanghai(new Date());
+  if (p.navDate === today) return null; // 今天的官方净值已到，直接用官方数
+  if (dayInShanghai(e.asOf) !== today) return null; // 隔夜的旧估算不拿来充数
+  return (Number(p.marketValue) * Number(e.estChangePct)) / 100;
+});
+
+const dayProfitValue = computed<number | null>(() => {
+  if (estDayProfit.value !== null) return estDayProfit.value;
+  const v = myPosition.value?.dayProfit;
+  return v === null || v === undefined ? null : Number(v);
+});
+const dayProfitIsEstimate = computed(() => estDayProfit.value !== null);
+const dayProfitHint = computed(() =>
+  dayProfitIsEstimate.value
+    ? '当日盈亏＝净值日之前已持有的份额 × 当日涨跌。今天官方净值还没披露，先按当前持仓折算盘中估算（当日新买入的份额也会计入），官方净值出来后自动替换。'
+    : '当日盈亏＝净值日之前已持有的份额 × 当日净值涨跌。当日买入的份额成交价已是当日净值，不重复计入这一天的涨跌。'
+);
+
+/* 走势图时间窗：与后端 analytics 同一口径（自然日 30/91/365/1095），选了就只画这段 */
+const PERIOD_DAYS: Record<Period, number> = { '1m': 30, '3m': 91, '1y': 365, '3y': 1095 };
+const periodLabel = computed(() => periodOptions.find((p) => p.value === period.value)?.label ?? '');
 const chartItems = computed(() => {
   const items = nav.value?.items ?? [];
-  if (items.length < 2) return items;
-  const lastDate = items[items.length - 1]!.navDate;
+  const lastDate = items[items.length - 1]?.navDate;
+  if (!lastDate) return [];
   const from = new Date(`${lastDate}T00:00:00Z`);
   from.setUTCDate(from.getUTCDate() - PERIOD_DAYS[period.value]);
   const since = from.toISOString().slice(0, 10);
-  const cut = items.filter((i) => i.navDate >= since);
-  /* 区间内数据不足两个点时退回全量，避免图上一条线都画不出来 */
-  return cut.length >= 2 ? cut : items;
+  return items.filter((i) => i.navDate >= since);
 });
 
-/* 回撤水下曲线：相对历史高点的回撤随时间变化，只陈述事实 */
-const drawdownOption = computed(() => {
-  const items = nav.value?.items ?? [];
-  if (items.length < 2) return null;
+/* 回撤：以「所选区间内」的最高净值为基准，零轴 = 收复区间前高，
+   最低点就是该区间的最大回撤 —— 与「最大回撤 / 当前距高点」卡片同口径 */
+const drawdownRows = computed(() => {
+  const items = chartItems.value;
+  if (items.length < 2) return [];
   let peak = 0;
-  const rows = items.map((i) => {
+  return items.map((i) => {
     const v = Number(i.unitNav);
     if (v > peak) peak = v;
     return { date: i.navDate, pct: peak > 0 ? Number(((v / peak - 1) * 100).toFixed(4)) : 0 };
   });
+});
+
+/* 回撤水下曲线：相对区间高点的回撤随时间变化，只陈述事实 */
+const drawdownOption = computed(() => {
+  const rows = drawdownRows.value;
+  if (rows.length < 2) return null;
   return {
     grid: { left: 8, right: 12, top: 26, bottom: 8, containLabel: true },
     tooltip: { trigger: 'axis', ...TOOLTIP, valueFormatter: (v: number) => `${v?.toFixed(2) ?? '--'}%` },
@@ -408,9 +444,15 @@ onMounted(load);
           </span>
         </div>
         <div class="mine-item">
-          <span class="metric-label">当日盈亏</span>
-          <span class="num metric-value" :class="toneClass(myPosition.dayProfit)">
-            {{ myPosition.dayProfit === null ? '--' : `${Number(myPosition.dayProfit) >= 0 ? '+' : ''}${fmtMoney(myPosition.dayProfit)}` }}
+          <span class="metric-label">
+            当日盈亏
+            <el-tooltip placement="top" :content="dayProfitHint" :show-after="120" popper-class="hint-popper">
+              <span class="hint" tabindex="0" role="note" aria-label="当日盈亏口径">?</span>
+            </el-tooltip>
+          </span>
+          <span class="num metric-value" :class="toneClass(dayProfitValue)">
+            {{ dayProfitValue === null ? '--' : `${dayProfitValue >= 0 ? '+' : ''}${fmtMoney(dayProfitValue)}` }}
+            <small v-if="dayProfitIsEstimate" class="est-tag">估算</small>
           </span>
         </div>
         <div class="mine-item">
@@ -418,7 +460,10 @@ onMounted(load);
           <span class="num metric-value">{{ fmtDate(myPosition.navDate) }}</span>
         </div>
       </div>
-      <p class="panel-note">收益由你的交易流水与最新净值折算，仅作记录参考，不构成投资建议。</p>
+      <p class="panel-note">
+        收益由你的交易流水与最新净值折算，仅作记录参考，不构成投资建议。
+        <template v-if="dayProfitIsEstimate">当日官方净值通常在收盘后当晚披露，此前显示的是盘中估算。</template>
+      </p>
     </section>
 
     <!-- 分时段收益 -->
@@ -442,15 +487,18 @@ onMounted(load);
         </el-radio-group>
       </div>
       <NavChart v-if="chartItems.length" :items="chartItems" :thresholds="navThresholds" :height="300" />
-      <el-empty v-else-if="!loading" description="暂无净值数据" />
+      <el-empty v-else-if="!loading" description="所选区间暂无净值数据" />
     </section>
 
-    <!-- 回撤水下曲线 -->
+    <!-- 回撤水下曲线：跟随上面的时间选项，基准取所选区间内的前高 -->
     <section class="panel" v-loading="loading">
-      <h3 class="panel-title">回撤水下曲线</h3>
+      <div class="chart-head">
+        <h3 class="panel-title">回撤水下曲线</h3>
+        <span class="range-chip">区间 · {{ periodLabel }}</span>
+      </div>
       <EChart v-if="drawdownOption" :option="drawdownOption" :height="220" />
-      <p v-else-if="!loading" class="panel-note">净值数据不足，暂无法计算回撤。</p>
-      <p class="panel-note">曲线在零轴下方越深，表示当前距离历史高点跌得越多；回到零轴即收复前高。</p>
+      <p v-else-if="!loading" class="panel-note">所选区间净值数据不足，暂无法计算回撤。</p>
+      <p class="panel-note">以所选区间内的最高净值为基准：回到零轴即收复区间前高，最低点就是这段区间的最大回撤。</p>
     </section>
 
     <!-- 月度收益热力表 -->
@@ -606,6 +654,14 @@ onMounted(load);
   margin-bottom: 10px;
 }
 .chart-head .panel-title { margin: 0; }
+.range-chip {
+  font-size: 12px;
+  color: var(--ink-dim);
+  background: var(--panel-2);
+  border-radius: 999px;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
 
 .latest { margin-bottom: 14px; }
 .latest-main { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
@@ -648,6 +704,31 @@ onMounted(load);
 }
 .mine-item { display: flex; flex-direction: column; gap: 4px; background: var(--panel-2); border-radius: var(--radius-sm); padding: 13px 14px; }
 .mine-item .metric-value { font-size: 18px; }
+.mine-item .metric-label { display: inline-flex; align-items: center; gap: 4px; }
+/* 「当日盈亏」口径提示：小问号，hover / 聚焦出 tooltip */
+.hint {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(11, 18, 32, 0.06);
+  color: var(--ink-faint);
+  font-size: 10px;
+  line-height: 1;
+  cursor: help;
+}
+.hint:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.est-tag {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ink-dim);
+  background: rgba(11, 18, 32, 0.06);
+  border-radius: 999px;
+  padding: 1px 6px;
+  margin-left: 6px;
+  vertical-align: 2px;
+}
 .mine-item small { font-size: 12px; font-weight: 500; }
 
 .heat-scroll { overflow-x: auto; }
@@ -704,5 +785,14 @@ onMounted(load);
   .mine-item .metric-value { font-size: 16px; }
   .watch-grid { grid-template-columns: 1fr; gap: 10px; }
   .type-tag { margin-left: 6px; }
+}
+</style>
+
+<style>
+/* tooltip 是 teleport 到 body 的，scoped 样式够不着，这里单独给个可读宽度 */
+.hint-popper {
+  max-width: 300px;
+  font-size: 12px;
+  line-height: 1.65;
 }
 </style>

@@ -80,15 +80,28 @@ export function buildLedgers(rows: LedgerTxRow[]): Map<string, FundLedger> {
 }
 
 /**
+ * 由「净值日涨跌幅」反推前一交易日净值：入参是百分比（'1.5' 表示 +1.5%）。
+ * 涨跌幅 ≤ -100% 时无法反推（分母为 0），返回 null。
+ */
+function prevNav(latestNav: Decimal, dailyReturnPct: string): Decimal | null {
+  const denominator = new Decimal(1).plus(D(dailyReturnPct).div(100));
+  return denominator.gt(0) ? latestNav.div(denominator) : null;
+}
+
+/**
  * 由账本汇总持仓明细与组合总计（Decimal 精确）。
  * 关键口径：已实现收益（分红、部分/全额赎回的价差）必须计入组合总收益——
  * 全额赎回的基金会从 positions 消失（shares=0），但其 realized 仍要累加到 totalReturn。
  * 总计字段直接返回十进制字符串，与 HoldingsSummaryDTO 契约一致。
+ *
+ * @param sharesBeforeNav 每只基金「最新净值日之前」就持有的份额：当日盈亏只算这部分，
+ *   否则当日买入（成交价已是当日收盘净值）会被这一天自身的涨跌重复扣一遍。
  */
 export function summarizeLedgers(
   ledgers: Map<string, FundLedger>,
   navMap: Map<string, LedgerNavRow>,
-  fundMap: Map<string, { name: string; type: FundType }>
+  fundMap: Map<string, { name: string; type: FundType }>,
+  sharesBeforeNav: Map<string, Decimal>
 ): {
   positions: PositionItemDTO[];
   totalCost: string;
@@ -114,7 +127,14 @@ export function summarizeLedgers(
     const latestNav = nav ? D(nav.unit_nav) : null;
     const marketValue = latestNav !== null ? ledger.shares.mul(latestNav) : null;
     const dailyReturnPct = nav?.daily_return ?? null;
-    const dayProfit = marketValue !== null && dailyReturnPct !== null ? marketValue.mul(dailyReturnPct).div(100) : null;
+    /* 当日盈亏 = 净值日之前就持有的份额 × (当日净值 − 前一净值)。
+       当日买入的部分成交价已经是当日净值，不能再吃这一天的涨跌，否则会凭空多出一笔亏损/盈利。 */
+    const sharesHeld = sharesBeforeNav.get(fundCode) ?? ZERO;
+    const navPrev = latestNav !== null && dailyReturnPct !== null ? prevNav(latestNav, dailyReturnPct) : null;
+    const dayProfit =
+      latestNav !== null && navPrev !== null
+        ? (sharesHeld.gt(0) ? sharesHeld.mul(latestNav.minus(navPrev)) : ZERO)
+        : null;
     const totalReturn = marketValue !== null ? marketValue.minus(ledger.costBasis).plus(ledger.realized) : null;
     const totalReturnPct = totalReturn !== null && ledger.costBasis.gt(0) ? totalReturn.div(ledger.costBasis).mul(100) : null;
 

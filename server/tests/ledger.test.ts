@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import Decimal from 'decimal.js';
 import { buildLedgers, summarizeLedgers } from '../src/lib/ledger.js';
 import type { LedgerNavRow, LedgerTxRow } from '../src/lib/ledger.js';
 import type { FundType } from '../src/contracts/index.js';
@@ -86,7 +87,7 @@ describe('summarizeLedgers', () => {
       ['B', { name: '基金B', type: 'hybrid' }],
     ]);
 
-    const s = summarizeLedgers(ledgers, navMap, fundMap);
+    const s = summarizeLedgers(ledgers, navMap, fundMap, new Map([['B', new Decimal(200)]]));
     expect(s.positions).toHaveLength(1);
     expect(s.positions[0]!.fundCode).toBe('B');
     expect(s.totalCost).toBe('2000.00');
@@ -102,12 +103,45 @@ describe('summarizeLedgers', () => {
     const s = summarizeLedgers(
       ledgers,
       new Map(),
-      new Map<string, { name: string; type: FundType }>([['A', { name: '基金A', type: 'equity' }]])
+      new Map<string, { name: string; type: FundType }>([['A', { name: '基金A', type: 'equity' }]]),
+      new Map()
     );
     expect(s.positions[0]!.marketValue).toBeNull();
     expect(s.positions[0]!.dayProfit).toBeNull();
     expect(s.totalValue).toBe('0.00');
     expect(s.totalReturn).toBe('-1000.00');
     expect(s.totalReturnPct).toBe('-100.00');
+  });
+
+  it('当日盈亏按「净值日之前已持有份额 × 当日净值涨跌」计算', () => {
+    // 持有 100 份，最新净值 11、当日涨 1.5% → 前一净值 11 / 1.015
+    const ledgers = buildLedgers([tx('A', 'buy', '100', '1000', '0')]);
+    const navMap = new Map<string, LedgerNavRow>([['A', nav('A', '11', '1.5')]]);
+    const fundMap = new Map<string, { name: string; type: FundType }>([['A', { name: '基金A', type: 'equity' }]]);
+    const s = summarizeLedgers(ledgers, navMap, fundMap, new Map([['A', new Decimal(100)]]));
+    // 100 × (11 − 11/1.015) = 16.25615763… → 16.26
+    expect(s.positions[0]!.dayProfit).toBe('16.26');
+  });
+
+  it('当日买入的份额不计入当日盈亏（避免把当天的涨跌重复算一遍）', () => {
+    // 份额 100 全部是当日成交（成交价就是当日净值），当日盈亏应为 0 而不是 100×涨跌
+    const ledgers = buildLedgers([tx('A', 'buy', '100', '1000', '0')]);
+    const navMap = new Map<string, LedgerNavRow>([['A', nav('A', '11', '-2.78')]]);
+    const fundMap = new Map<string, { name: string; type: FundType }>([['A', { name: '基金A', type: 'equity' }]]);
+    const s = summarizeLedgers(ledgers, navMap, fundMap, new Map([['A', new Decimal(0)]]));
+    expect(s.positions[0]!.dayProfit).toBe('0.00');
+  });
+
+  it('当日买入 + 昨日持仓混合时，只按昨仓份额算当日盈亏', () => {
+    // 昨仓 100 份 + 当日买入 100 份，最新净值 11、当日 +1.5% → 只有昨仓 100 份参与
+    const ledgers = buildLedgers([
+      tx('A', 'buy', '100', '1000', '0'),
+      tx('A', 'buy', '100', '1100', '0'),
+    ]);
+    const navMap = new Map<string, LedgerNavRow>([['A', nav('A', '11', '1.5')]]);
+    const fundMap = new Map<string, { name: string; type: FundType }>([['A', { name: '基金A', type: 'equity' }]]);
+    const s = summarizeLedgers(ledgers, navMap, fundMap, new Map([['A', new Decimal(100)]]));
+    expect(s.positions[0]!.shares).toBe('200.00');
+    expect(s.positions[0]!.dayProfit).toBe('16.26');
   });
 });

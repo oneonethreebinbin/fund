@@ -5,6 +5,7 @@ import { mapFundType } from '../../lib/fundType.js';
 import { pct, computeAnalyticsCore } from '../../lib/analytics.js';
 import { fetchFundNav, fetchFundHoldingsHistory, fetchFundProfile } from '../../fetcher/eastmoney.js';
 import { saveNavRows, saveHoldingsSnapshots } from '../../jobs/fetchNavJob.js';
+import { PERIOD_DAYS, windowStart } from '../../lib/periodWindow.js';
 import { fundsRepository } from './repository.js';
 import type { AddFundResultDTO, AnalyticsDTO, FundDTO, FundProfileDTO, FundType, NavHistoryDTO, PeriodReturnDTO } from '../../contracts/index.js';
 
@@ -128,6 +129,7 @@ export const fundsService = {
 
   /**
    * 分析指标：区间收益、年化、最大回撤、当前回撤、夏普、超额。
+   * 区间口径：1m/3m/1y/3y 按自然日回推（30/91/365/1095 天），与分时段收益一致。
    * 口径：内部均为 ratio；日收益 r_i = nav_i / nav_{i-1} - 1；
    * 年化 = (1 + r)^(365 / 日历天数) - 1；回撤 = max((peak - v)/peak)；
    * 夏普 = mean(dailyR - dailyRf) / stddev(dailyR) * sqrt(252)。
@@ -139,11 +141,12 @@ export const fundsService = {
     // 一次取满 1300 条：区间指标用选中窗口计算，分时段收益用完整序列
     const allRows = await fundsRepository.getNavSeriesAsc(code, 1300);
     const full = allRows.map((r) => ({ date: r.nav_date.toISOString().slice(0, 10), nav: Number(r.unit_nav) }));
-    const sliceRows = period === '1m' ? 40 : period === '3m' ? 100 : period === '1y' ? 400 : full.length;
-    const navs = full.slice(-sliceRows);
+    // 区间窗口按自然日回推，与「分时段收益」同口径；不要回退到全量，否则指标会静默变成「成立以来」
+    const lastDate = full.length ? full[full.length - 1]!.date : null;
+    const navs = lastDate ? full.filter((n) => n.date >= windowStart(lastDate, PERIOD_DAYS[period])) : [];
 
     const base: AnalyticsDTO = {
-      asOfDate: navs.length ? navs[navs.length - 1]!.date : null,
+      asOfDate: lastDate,
       calculationVersion: CALCULATION_VERSION,
       sampleCount: navs.length,
       returnPct: null,
