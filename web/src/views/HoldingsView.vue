@@ -50,6 +50,8 @@ const form = reactive({
 });
 
 const typeLabel = computed(() => TX_TYPE_LABEL[form.type] ?? '交易');
+/** 正在修正的流水 id；为 null 表示新增 */
+const editingId = ref<number | null>(null);
 
 /** 净值确认日：15:00 后提交顺延到下一交易日，其余按交易日期当天 */
 const confirmDate = computed(() =>
@@ -158,6 +160,7 @@ async function loadTxs() {
 }
 
 function openDialog() {
+  editingId.value = null;
   form.fundCode = '';
   form.type = 'buy';
   form.shares = undefined;
@@ -184,7 +187,7 @@ async function submitTx() {
   }
   submitting.value = true;
   try {
-    await api.createTransaction({
+    const payload = {
       fundCode: form.fundCode,
       type: form.type,
       shares: form.shares ?? 0,
@@ -194,18 +197,35 @@ async function submitTx() {
       afterCutoff: form.afterCutoff || undefined,
       accountId: form.accountId.trim() || 'default',
       note: form.note || undefined,
-    });
-    ElMessage.success(`${typeLabel.value}流水已录入`);
+    };
+    if (editingId.value) {
+      await api.updateTransaction(editingId.value, payload);
+      ElMessage.success('流水已修正');
+    } else {
+      await api.createTransaction(payload);
+      ElMessage.success(`${typeLabel.value}流水已录入`);
+    }
     dialogVisible.value = false;
+    editingId.value = null;
     await Promise.all([load(), loadTxs()]);
   } finally {
     submitting.value = false;
   }
 }
 
-async function removeTx(_row: TransactionDTO) {
-  // 流水账本不做物理改写，用相反方向流水修正，保证可审计
-  ElMessage.info('为保证账本可审计，流水不做删除；请录入一笔相反方向的流水来修正');
+/** 打开修正表单：把这条流水预填到录入表单，保存时走 PATCH 覆盖（可改日期等） */
+function openEdit(row: TransactionDTO) {
+  editingId.value = row.id;
+  form.fundCode = row.fundCode;
+  form.type = row.type;
+  form.shares = Number(row.shares);
+  form.amount = Number(row.amount);
+  form.fee = Number(row.fee);
+  form.tradeDate = row.tradeDate;
+  form.afterCutoff = false;
+  form.accountId = row.accountId;
+  form.note = row.note ?? '';
+  dialogVisible.value = true;
 }
 
 const totalIndustry = computed(() => concentration.value?.byIndustry ?? []);
@@ -649,7 +669,7 @@ onMounted(async () => {
         </el-table-column>
         <el-table-column label="" width="70" align="right">
           <template #default="{ row }">
-            <el-button text size="small" @click.stop="removeTx(row as TransactionDTO)">修正</el-button>
+            <el-button text size="small" @click.stop="openEdit(row as TransactionDTO)">修正</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -673,7 +693,7 @@ onMounted(async () => {
           </el-tag>
         </template>
         <template #actions="{ row }">
-          <el-button text size="small" @click.stop="removeTx(row as TransactionDTO)">修正</el-button>
+          <el-button text size="small" @click.stop="openEdit(row as TransactionDTO)">修正</el-button>
         </template>
       </DataCards>
       <p v-else-if="!txLoading" class="panel-note">暂无符合筛选条件的流水。</p>
@@ -723,7 +743,7 @@ onMounted(async () => {
     </el-dialog>
 
     <!-- 录入流水 -->
-    <el-dialog v-model="dialogVisible" :title="`录入${typeLabel}流水`" width="440px">
+    <el-dialog v-model="dialogVisible" :title="`${editingId ? '修正' : '录入'}${typeLabel}流水`" width="440px">
       <el-form label-width="84px" label-position="left">
         <el-form-item label="基金" required>
           <el-select v-model="form.fundCode" filterable placement="bottom-start" :teleported="false" placeholder="选择或搜索基金代码" style="width: 100%">
@@ -776,7 +796,7 @@ onMounted(async () => {
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitTx">保存流水</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitTx">{{ editingId ? '保存修正' : '保存流水' }}</el-button>
       </template>
     </el-dialog>
 

@@ -38,6 +38,18 @@ export const transactionsRepository = {
     return { id: rows[0]!.id };
   },
 
+  /** 修正流水：覆盖除 id/user_id/created_at 外的字段；返回是否命中该用户的记录 */
+  async update(id: number, userId: number, input: TxInput): Promise<boolean> {
+    const { rowCount } = await pool.query(
+      `UPDATE transactions
+       SET fund_code = $1, type = $2, shares = $3, amount = $4, fee = $5,
+           trade_date = $6, settle_date = $7, account_id = $8, note = $9
+       WHERE id = $10 AND user_id = $11`,
+      [input.fundCode, input.type, input.shares, input.amount, input.fee, input.tradeDate, input.settleDate ?? null, input.accountId ?? 'default', input.note ?? null, id, userId]
+    );
+    return (rowCount ?? 0) > 0;
+  },
+
   /** 流水分页：可按基金、账户筛选 */
   async listByUser(
     userId: number,

@@ -17,6 +17,16 @@ transactionsRouter.post(
   })
 );
 
+/** 修正流水：把这条流水的可编辑字段整体覆盖（含交易日期，用于纠正录错） */
+transactionsRouter.patch(
+  '/:id',
+  validate({ params: z.object({ id: z.coerce.number().int().positive() }), body: createTransactionSchema }),
+  asyncHandler(async (req, res) => {
+    await transactionsService.update(req.user!.userId, Number(req.params.id), req.body);
+    res.json({ ok: true });
+  })
+);
+
 /** 账户清单（多账户记账） */
 transactionsRouter.get(
   '/accounts',

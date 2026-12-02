@@ -79,6 +79,26 @@ export const transactionsService = {
     });
   },
 
+  /** 修正流水：覆盖该条流水的可编辑字段（日期/份额/金额/手续费/账户/备注/基金/类型） */
+  async update(userId: number, id: number, input: z.infer<typeof createTransactionSchema>) {
+    const fund = await pool.query('SELECT 1 FROM funds WHERE code = $1 AND archived_at IS NULL', [input.fundCode]);
+    if (!fund.rowCount) throw new NotFoundError(`基金 ${input.fundCode}（请先在基金库中添加）`);
+    const tradeDate = input.afterCutoff ? nextTradingDate(input.tradeDate) : input.tradeDate;
+    const ok = await transactionsRepository.update(id, userId, {
+      userId,
+      fundCode: input.fundCode,
+      type: input.type,
+      shares: input.shares,
+      amount: input.amount,
+      fee: input.fee,
+      tradeDate,
+      settleDate: input.settleDate,
+      accountId: input.accountId,
+      note: input.note,
+    });
+    if (!ok) throw new NotFoundError(`流水 #${id}`);
+  },
+
   async list(userId: number, fundCode: string | null, accountId: string | null, page: number, pageSize: number) {
     const size = Math.min(pageSize, 100);
     const { rows, total } = await transactionsRepository.listByUser(userId, fundCode, accountId, size, (page - 1) * size);
