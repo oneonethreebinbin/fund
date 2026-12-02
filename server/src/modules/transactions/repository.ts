@@ -44,13 +44,22 @@ export const transactionsRepository = {
       `UPDATE transactions
        SET fund_code = $1, type = $2, shares = $3, amount = $4, fee = $5,
            trade_date = $6, settle_date = $7, account_id = $8, note = $9
-       WHERE id = $10 AND user_id = $11`,
+       WHERE id = $10 AND user_id = $11 AND deleted_at IS NULL`,
       [input.fundCode, input.type, input.shares, input.amount, input.fee, input.tradeDate, input.settleDate ?? null, input.accountId ?? 'default', input.note ?? null, id, userId]
     );
     return (rowCount ?? 0) > 0;
   },
 
-  /** 流水分页：可按基金、账户筛选 */
+  /** 软删除流水：置 deleted_at（幂等），记录保留以便追溯/恢复；返回是否命中该用户的记录 */
+  async softDelete(id: number, userId: number): Promise<boolean> {
+    const { rowCount } = await pool.query(
+      `UPDATE transactions SET deleted_at = COALESCE(deleted_at, now()) WHERE id = $1 AND user_id = $2`,
+      [id, userId]
+    );
+    return (rowCount ?? 0) > 0;
+  },
+
+  /** 流水分页：可按基金、账户筛选（已软删除的不计入） */
   async listByUser(
     userId: number,
     fundCode: string | null,
@@ -58,7 +67,7 @@ export const transactionsRepository = {
     limit: number,
     offset: number
   ): Promise<{ rows: TxRow[]; total: number }> {
-    const conds = ['t.user_id = $1'];
+    const conds = ['t.user_id = $1', 't.deleted_at IS NULL'];
     const params: unknown[] = [userId];
     if (fundCode) {
       params.push(fundCode);
@@ -92,7 +101,7 @@ export const transactionsRepository = {
               t.shares::text, t.amount::text, t.fee::text,
               t.trade_date, t.settle_date, t.account_id, t.note
        FROM transactions t JOIN funds f ON f.code = t.fund_code
-       WHERE t.user_id = $1
+       WHERE t.user_id = $1 AND t.deleted_at IS NULL
        ORDER BY t.fund_code, t.trade_date, t.id`,
       [userId]
     );
@@ -103,7 +112,7 @@ export const transactionsRepository = {
   async listAccounts(userId: number): Promise<{ accountId: string; count: string }[]> {
     const { rows } = await pool.query<{ accountId: string; count: string }>(
       `SELECT account_id AS "accountId", COUNT(*)::text AS count
-       FROM transactions WHERE user_id = $1
+       FROM transactions WHERE user_id = $1 AND deleted_at IS NULL
        GROUP BY account_id ORDER BY account_id`,
       [userId]
     );

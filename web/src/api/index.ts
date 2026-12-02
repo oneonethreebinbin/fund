@@ -61,6 +61,7 @@ export const api = {
     fundCode: string; type: string; shares: number; amount: number; fee: number;
     tradeDate: string; afterCutoff?: boolean; settleDate?: string; accountId?: string; note?: string;
   }) => request<{ ok: boolean }>(`/api/transactions/${id}`, { method: 'PATCH', body }),
+  deleteTransaction: (id: number) => request<{ ok: boolean }>(`/api/transactions/${id}`, { method: 'DELETE' }),
   transactions: (query: { fundCode?: string; accountId?: string; page?: number; pageSize?: number }) =>
     request<{ total: number; items: TransactionDTO[] }>('/api/transactions', { query }),
   accounts: () => request<{ accountId: string; count: string }[]>('/api/transactions/accounts'),

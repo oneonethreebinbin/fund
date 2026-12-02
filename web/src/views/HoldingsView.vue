@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
+import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Plus, Upload, Download } from '@element-plus/icons-vue';
 import { api } from '@/api';
 import type { ConcentrationDTO, FundDTO, FundProfileDTO, HoldingsSummaryDTO, PortfolioAnalyticsDTO, TransactionDTO } from '@/api/types';
@@ -226,6 +227,22 @@ function openEdit(row: TransactionDTO) {
   form.accountId = row.accountId;
   form.note = row.note ?? '';
   dialogVisible.value = true;
+}
+
+/** 删除流水（软删除，二次确认；删除后从列表与统计中移除，记录保留可恢复） */
+async function removeTx(row: TransactionDTO) {
+  try {
+    await ElMessageBox.confirm('删除后该流水将从持仓与收益统计中移除（记录保留、可恢复），确定删除？', '删除流水', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    });
+  } catch {
+    return; // 用户取消
+  }
+  await api.deleteTransaction(row.id);
+  ElMessage.success('流水已删除');
+  await Promise.all([load(), loadTxs()]);
 }
 
 const totalIndustry = computed(() => concentration.value?.byIndustry ?? []);
@@ -667,9 +684,10 @@ onMounted(async () => {
         <el-table-column label="备注" min-width="100">
           <template #default="{ row }"><span class="dim">{{ row.note || '--' }}</span></template>
         </el-table-column>
-        <el-table-column label="" width="70" align="right">
+        <el-table-column label="" width="120" align="right">
           <template #default="{ row }">
             <el-button text size="small" @click.stop="openEdit(row as TransactionDTO)">修正</el-button>
+            <el-button text size="small" type="danger" @click.stop="removeTx(row as TransactionDTO)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -694,6 +712,7 @@ onMounted(async () => {
         </template>
         <template #actions="{ row }">
           <el-button text size="small" @click.stop="openEdit(row as TransactionDTO)">修正</el-button>
+          <el-button text size="small" type="danger" @click.stop="removeTx(row as TransactionDTO)">删除</el-button>
         </template>
       </DataCards>
       <p v-else-if="!txLoading" class="panel-note">暂无符合筛选条件的流水。</p>

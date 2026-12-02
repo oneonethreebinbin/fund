@@ -27,6 +27,16 @@ transactionsRouter.patch(
   })
 );
 
+/** 删除流水（软删除：置 deleted_at，保留记录可恢复/可追溯） */
+transactionsRouter.delete(
+  '/:id',
+  validate({ params: z.object({ id: z.coerce.number().int().positive() }) }),
+  asyncHandler(async (req, res) => {
+    await transactionsService.softDelete(req.user!.userId, Number(req.params.id));
+    res.json({ ok: true });
+  })
+);
+
 /** 账户清单（多账户记账） */
 transactionsRouter.get(
   '/accounts',

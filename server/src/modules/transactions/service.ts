@@ -99,6 +99,12 @@ export const transactionsService = {
     if (!ok) throw new NotFoundError(`流水 #${id}`);
   },
 
+  /** 软删除流水：置 deleted_at 并从列表/统计/导出中排除；记录保留以便追溯与恢复 */
+  async softDelete(userId: number, id: number) {
+    const ok = await transactionsRepository.softDelete(id, userId);
+    if (!ok) throw new NotFoundError(`流水 #${id}`);
+  },
+
   async list(userId: number, fundCode: string | null, accountId: string | null, page: number, pageSize: number) {
     const size = Math.min(pageSize, 100);
     const { rows, total } = await transactionsRepository.listByUser(userId, fundCode, accountId, size, (page - 1) * size);
