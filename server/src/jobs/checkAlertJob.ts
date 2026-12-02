@@ -2,7 +2,7 @@ import { pool } from '../db/pool.js';
 import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { runJob } from './runJob.js';
-import { computeAlertMetric } from '../lib/alertMetrics.js';
+import { computeAlertMetric, ALERT_METRIC_NAV_LIMIT } from '../lib/alertMetrics.js';
 import type { AlertMetric } from '../contracts/index.js';
 import type { PoolClient } from '../db/pool.js';
 
@@ -29,19 +29,30 @@ export async function checkAlertJob(): Promise<{ checked: number; triggered: num
     const rules = await client.query<AlertRule>(
       `SELECT id, fund_code, metric, direction, threshold::text, rule_version FROM alerts WHERE enabled = true`
     );
+    /* 同一只基金往往挂着多条规则，这里按基金缓存一次净值序列：
+       既避免 N+1 查询，也让所有规则用完全相同的 asOfDate 计算。 */
+    type NavRow = { nav_date: Date; unit_nav: string; daily_return: string | null };
+    const navCache = new Map<string, NavRow[]>();
+    const loadNavs = async (fundCode: string): Promise<NavRow[]> => {
+      const hit = navCache.get(fundCode);
+      if (hit) return hit;
+      const qres = await client.query<NavRow>(
+        `SELECT nav_date, unit_nav::text, daily_return::text FROM fund_nav
+         WHERE fund_code = $1 ORDER BY nav_date DESC LIMIT $2`,
+        [fundCode, ALERT_METRIC_NAV_LIMIT]
+      );
+      navCache.set(fundCode, qres.rows);
+      return qres.rows;
+    };
     let triggered = 0;
     for (const rule of rules.rows) {
-      // 取该基金最新已验证净值及近 400 条历史（回撤需序列）
-      const navs = await client.query<{ nav_date: Date; unit_nav: string; daily_return: string | null }>(
-        `SELECT nav_date, unit_nav::text, daily_return::text FROM fund_nav
-         WHERE fund_code = $1 ORDER BY nav_date DESC LIMIT 400`,
-        [rule.fund_code]
-      );
-      if (!navs.rows.length) continue;
-      const latest = navs.rows[0]!;
+      // 取该基金全部入库历史（回撤/新高需要完整序列，见 ALERT_METRIC_NAV_LIMIT）
+      const navs = await loadNavs(rule.fund_code);
+      if (!navs.length) continue;
+      const latest = navs[0]!;
       const metricDate = latest.nav_date.toISOString().slice(0, 10);
 
-      const value = computeAlertMetric(navs.rows, rule.metric);
+      const value = computeAlertMetric(navs, rule.metric);
       if (value === null || !Number.isFinite(value)) continue;
 
       const threshold = Number(rule.threshold);

@@ -18,6 +18,10 @@ const schema = z.object({
   ALERT_CRON: z.string().default('*/5 * * * *'),
   OUTBOX_CRON: z.string().default('* * * * *'),
   JOB_LOCK_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(900),
+  /** job_runs 保留天数：超过后由每日维护任务清理，避免表无限增长 */
+  JOB_RUN_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
+  /** 反向代理跳数：直连为 0（不信任 X-Forwarded-For），在 Render 等单层代理后设为 1 */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
   NAV_RECONCILE_LOOKBACK_DAYS: z.coerce.number().int().positive().default(5),
   UPSTREAM_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
 });

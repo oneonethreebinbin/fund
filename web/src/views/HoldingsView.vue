@@ -195,7 +195,8 @@ async function submitTx() {
       amount: form.amount ?? 0,
       fee: form.fee || 0,
       tradeDate: form.tradeDate,
-      afterCutoff: form.afterCutoff || undefined,
+      // 修正时不再传 afterCutoff：后端也只按填写的日期落库，避免二次顺延
+      afterCutoff: editingId.value ? undefined : (form.afterCutoff || undefined),
       accountId: form.accountId.trim() || 'default',
       note: form.note || undefined,
     };
@@ -811,9 +812,10 @@ onMounted(async () => {
         <el-form-item label="交易日期" required>
           <div class="trade-date-box">
             <el-date-picker v-model="form.tradeDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
-            <el-checkbox v-model="form.afterCutoff">15:00 后提交</el-checkbox>
+            <el-checkbox v-if="!editingId" v-model="form.afterCutoff">15:00 后提交</el-checkbox>
             <p v-if="form.tradeDate" class="trade-date-hint">
-              {{ form.afterCutoff ? `将按下一交易日 ${confirmDate} 的净值确认` : `按 ${confirmDate} 当日净值确认` }}
+              <template v-if="editingId">按填写的日期直接保存（修正不再顺延净值确认日）</template>
+              <template v-else>{{ form.afterCutoff ? `将按下一交易日 ${confirmDate} 的净值确认` : `按 ${confirmDate} 当日净值确认` }}</template>
             </p>
           </div>
         </el-form-item>

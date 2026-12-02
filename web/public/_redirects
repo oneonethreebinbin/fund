@@ -1,3 +1,7 @@
-# CF Pages 反向代理：把 /api 请求转发到 Render 后端，保持前后端同源
-# 部署后如果 Render 服务名不同，把域名改成实际的 https://<服务名>.onrender.com
+# 前后端联通方式（二选一，不要同时依赖）：
+#   方式 A（推荐）：构建时设置 VITE_API_BASE=https://<后端域名>，前端直连后端后端，
+#                   本文件的 /api 代理不参与（请求不会到 Pages）。
+#   方式 B：不设 VITE_API_BASE，前端请求同源 /api，由下面这条规则反向代理到后端。
+# 若两者同时配置，以 VITE_API_BASE 为准（方式 A），本规则只是兜底。
+# 注意：下面目标域名必须与 Render 实际服务地址一致；服务名变化后要同步改这里。
 /api/* https://fund-monitor-api-w9u8.onrender.com/api/:splat 200

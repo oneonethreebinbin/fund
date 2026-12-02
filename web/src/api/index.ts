@@ -85,6 +85,10 @@ export const api = {
   removeAlert: (id: number) => request<{ ok: boolean }>(`/api/alerts/${id}`, { method: 'DELETE' }),
   alertEvents: (limit?: number) => request<AlertEventDTO[]>('/api/alerts/events', { query: { limit } }),
 
+  // 元数据：交易日历（节假日只在服务端维护一份，前端启动时拉取）
+  tradingCalendar: () =>
+    request<{ holidays: string[]; coveredYears: string[]; stale: boolean }>('/api/meta/trading-calendar', { silent: true }),
+
   // 同步与仪表盘
   sync: (target: 'nav' | 'index' | 'intraday' | 'alerts' | 'all' = 'all') =>
     request<{ jobRunId: number | null; status: string; error: string | null }>('/api/sync', { method: 'POST', body: { target } }),

@@ -1,6 +1,6 @@
 import { pool } from '../../db/pool.js';
 import { holdingsService } from '../holdings/service.js';
-import { computeAlertMetric } from '../../lib/alertMetrics.js';
+import { computeAlertMetric, ALERT_METRIC_NAV_LIMIT } from '../../lib/alertMetrics.js';
 import { METRIC_LABELS } from '../alerts/service.js';
 import type { AlertMetric, DigestDTO, DigestFundMoveDTO, DigestNearItemDTO, DigestTriggeredItemDTO } from '../../contracts/index.js';
 
@@ -180,8 +180,8 @@ export const digestService = {
       if (!navs) {
         const res = await pool.query<{ nav_date: Date; unit_nav: string; daily_return: string | null }>(
           `SELECT nav_date, unit_nav::text, daily_return::text FROM fund_nav
-           WHERE fund_code = $1 ORDER BY nav_date DESC LIMIT 400`,
-          [alert.fund_code]
+           WHERE fund_code = $1 ORDER BY nav_date DESC LIMIT $2`,
+          [alert.fund_code, ALERT_METRIC_NAV_LIMIT]
         );
         navs = res.rows;
         navCache.set(alert.fund_code, navs);

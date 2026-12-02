@@ -27,3 +27,10 @@ services:
         generateValue: true
       - key: JWT_EXPIRES_IN
         value: 7d
+      # Render 在服务前有一层反向代理：信任 1 跳，req.ip 才是真实客户端 IP。
+      # 不设置（默认 0）会让登录限流把所有请求都算在代理 IP 上，也会丢掉真实来源。
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      # job_runs 保留天数（每日维护任务按此清理）
+      - key: JOB_RUN_RETENTION_DAYS
+        value: "90"

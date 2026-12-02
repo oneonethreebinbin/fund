@@ -119,4 +119,23 @@ export const fundsRepository = {
     );
     return rows.reverse();
   },
+
+  /**
+   * 取某指数在「自然日窗口」内的日线，供超额收益与基金区间对齐。
+   * 不能按行数取（LIMIT N）：基金有停牌/延迟披露时交易日数与指数不一致，
+   * 按行数对齐会让基准起点和基金起点错开，超额收益算出来是错的。
+   */
+  async getIndexSeriesByDateRange(
+    indexCode: string,
+    startDate: string,
+    endDate: string
+  ): Promise<{ trade_date: Date; close: string }[]> {
+    const { rows } = await pool.query<{ trade_date: Date; close: string }>(
+      `SELECT trade_date, close::text FROM index_quotes
+       WHERE index_code = $1 AND trade_date >= $2::date AND trade_date <= $3::date
+       ORDER BY trade_date`,
+      [indexCode, startDate, endDate]
+    );
+    return rows;
+  },
 };

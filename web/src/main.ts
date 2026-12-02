@@ -6,8 +6,12 @@ import 'element-plus/theme-chalk/dark/css-vars.css';
 import '@/styles/theme.css';
 import App from './App.vue';
 import router from './router';
+import { loadTradingCalendar } from '@/utils/tradingTime';
 
 const app = createApp(App);
 app.use(createPinia());
 app.use(router);
 app.mount('#app');
+
+// 交易日历只有服务端一份数据源；启动即拉取，供「下一交易日确认」的提示使用
+void loadTradingCalendar();

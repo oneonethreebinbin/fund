@@ -11,8 +11,7 @@ const migrationsDir = join(__dirname, '..', '..', 'migrations');
  * 轻量迁移执行器：按文件名顺序执行未应用的 .sql 迁移，
  * 并记录到 schema_migrations 表。已应用过的跳过，保证幂等。
  */
-export async function runMigrations(): Promise<void> {
-  await pool.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
+export async function runMigrations(): Promise<void> {  await pool.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
     name VARCHAR(128) PRIMARY KEY,
     applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`);
@@ -38,6 +37,17 @@ export async function runMigrations(): Promise<void> {
     }
   }
   logger.info('迁移检查完成');
+}
+
+/**
+ * 列出尚未应用的迁移文件名（供 /ready 健康检查）。
+ * schema_migrations 不存在时会抛错，由调用方判定为「迁移状态未知」。
+ */
+export async function listPendingMigrations(): Promise<string[]> {
+  const files = readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
+  const { rows } = await pool.query<{ name: string }>('SELECT name FROM schema_migrations');
+  const applied = new Set(rows.map((r) => r.name));
+  return files.filter((f) => !applied.has(f));
 }
 
 // 直接执行该脚本时运行迁移

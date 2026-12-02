@@ -1,23 +1,35 @@
 /**
- * 前端交易日历（纯展示用：计算 15:00 后提交的净值确认日）
- * 注意：节假日集合需与 server/src/lib/tradingTime.ts 保持同步
+ * 前端交易日历缓存（纯展示用：计算「15:00 后提交将按下一交易日确认」的提示日期）。
+ *
+ * 节假日以服务端 GET /api/meta/trading-calendar 为唯一来源，前端不再各存一份，
+ * 避免两处维护漂移后「提示的日期」和「实际入库的日期」对不上。
+ * 真正的入库日期由服务端计算（transactions / dca 的 afterCutoff），这里只影响文案。
  */
+import { api } from '@/api';
 
-export const HOLIDAYS = new Set<string>([
-  // 2025
-  '2025-01-01', '2025-01-28', '2025-01-29', '2025-01-30', '2025-01-31', '2025-02-03', '2025-02-04',
-  '2025-04-04', '2025-05-01', '2025-05-02', '2025-05-05', '2025-06-02', '2025-10-01', '2025-10-02',
-  '2025-10-03', '2025-10-06', '2025-10-07',
-  // 2026
-  '2026-01-01', '2026-01-02', '2026-02-16', '2026-02-17', '2026-02-18', '2026-02-19', '2026-02-20',
-  '2026-04-06', '2026-05-01', '2026-06-01', '2026-09-25', '2026-10-01', '2026-10-02', '2026-10-05',
-  '2026-10-06', '2026-10-07',
-]);
+let holidays: Set<string> | null = null;
+
+/** 日历是否已从服务端加载（false 时退化为「只跳过周末」） */
+export function calendarLoaded(): boolean {
+  return holidays !== null;
+}
+
+/** 应用启动时调用一次；失败保持未加载状态，不影响任何操作 */
+export async function loadTradingCalendar(): Promise<void> {
+  try {
+    const data = await api.tradingCalendar();
+    if (Array.isArray(data.holidays) && data.holidays.length) {
+      holidays = new Set(data.holidays);
+    }
+  } catch {
+    /* 拿不到就按工作日估算，升级为真实日历后自动生效 */
+  }
+}
 
 function isTradingDate(date: Date): boolean {
   const d = date.getUTCDay();
   if (d === 0 || d === 6) return false;
-  return !HOLIDAYS.has(date.toISOString().slice(0, 10));
+  return !holidays?.has(date.toISOString().slice(0, 10));
 }
 
 /** 给定日期（YYYY-MM-DD）的下一个交易日：跳过周末与节假日 */

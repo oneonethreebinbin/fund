@@ -1,4 +1,4 @@
-import { pool } from '../../db/pool.js';
+import { pool, withTransaction } from '../../db/pool.js';
 import type { TransactionType } from '../../contracts/index.js';
 
 export interface TxRow {
@@ -52,11 +52,23 @@ export const transactionsRepository = {
 
   /** 软删除流水：置 deleted_at（幂等），记录保留以便追溯/恢复；返回是否命中该用户的记录 */
   async softDelete(id: number, userId: number): Promise<boolean> {
-    const { rowCount } = await pool.query(
-      `UPDATE transactions SET deleted_at = COALESCE(deleted_at, now()) WHERE id = $1 AND user_id = $2`,
-      [id, userId]
-    );
-    return (rowCount ?? 0) > 0;
+    return withTransaction(async (client) => {
+      const { rowCount } = await client.query(
+        `UPDATE transactions SET deleted_at = COALESCE(deleted_at, now()) WHERE id = $1 AND user_id = $2`,
+        [id, userId]
+      );
+      if (!rowCount) return false;
+      // 由定投确认生成的流水被删掉后，期次回到「待确认」并断开 transaction_id：
+      // 软删不会触发 dca_orders 的 ON DELETE SET NULL，不处理就会出现
+      // 「期次显示已确认、对应流水却不存在」的悬挂状态。
+      await client.query(
+        `UPDATE dca_orders
+         SET status = 'pending', transaction_id = NULL, confirmed_at = NULL
+         WHERE transaction_id = $1 AND user_id = $2`,
+        [id, userId]
+      );
+      return true;
+    });
   },
 
   /** 流水分页：可按基金、账户筛选（已软删除的不计入） */

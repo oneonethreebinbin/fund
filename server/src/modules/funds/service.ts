@@ -172,10 +172,16 @@ export const fundsService = {
     Object.assign(base, metrics);
     const r = returnRatio;
 
-    // 超额收益：基准由 fund_benchmarks 有效期关系决定，不默认沪深300
+    // 超额收益：基准由 fund_benchmarks 有效期关系决定，不默认沪深300。
+    // 指数按「与基金相同的自然日窗口」取，而不是按行数取末 N 条 ——
+    // 基金停牌/延迟披露时两者交易日数不同，按行数对齐会让基准起点错位。
     const bench = await fundsRepository.getBenchmark(code);
     if (bench) {
-      const idxRows = await fundsRepository.getIndexSeries(bench.indexCode, navs.length);
+      const idxRows = await fundsRepository.getIndexSeriesByDateRange(
+        bench.indexCode,
+        navs[0]!.date,
+        navs[navs.length - 1]!.date
+      );
       if (idxRows.length >= 2) {
         const br = Number(idxRows[idxRows.length - 1]!.close) / Number(idxRows[0]!.close) - 1;
         base.benchmarkIndexCode = bench.indexCode;

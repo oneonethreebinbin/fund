@@ -18,11 +18,14 @@ import { marketRouter } from './modules/market/controller.js';
 import { dcaRouter } from './modules/dca/controller.js';
 import { digestRouter } from './modules/digest/controller.js';
 import { discoveryRouter } from './modules/discovery/controller.js';
-import { pool } from './db/pool.js';
+import { metaRouter } from './modules/meta/controller.js';
+import { buildReadiness } from './modules/system/readiness.js';
 
 export function createApp() {
   const app = express();
-  app.set('trust proxy', 1);
+  // 默认不信任 X-Forwarded-For：直连部署时任何人伪造这个头就能绕过按 IP 的登录限流。
+  // 在 Render 这类单层反向代理之后部署时设置 TRUST_PROXY_HOPS=1。
+  if (env.TRUST_PROXY_HOPS > 0) app.set('trust proxy', env.TRUST_PROXY_HOPS);
   app.use(helmet());
   const origins = env.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean);
   app.use(cors({ origin: origins.length ? origins : false, credentials: false }));
@@ -31,22 +34,23 @@ export function createApp() {
     pinoHttp({
       logger,
       redact: { paths: ['req.headers.authorization'], censor: '[REDACTED]' },
-      autoLogging: { ignore: (req) => req.url === '/health' || req.url.startsWith('/api/market/stream') },
+      autoLogging: {
+        ignore: (req) =>
+          req.url === '/health' || req.url === '/ready' || req.url.startsWith('/api/market/stream'),
+      },
     })
   );
 
   app.get('/health', (_req, res) => res.json({ ok: true }));
 
+  /** 就绪检查：数据库 + 迁移状态；worker 心跳只作为信息返回（不参与 503，见 readiness.ts） */
   app.get('/ready', async (_req, res) => {
-    try {
-      await pool.query('SELECT 1');
-      res.json({ ok: true, db: 'up' });
-    } catch {
-      res.status(503).json({ ok: false, db: 'down' });
-    }
+    const body = await buildReadiness();
+    res.status(body.ok ? 200 : 503).json(body);
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/meta', metaRouter);
   app.use('/api/funds', fundsRouter);
   app.use('/api/transactions', transactionsRouter);
   app.use('/api/holdings', holdingsRouter);

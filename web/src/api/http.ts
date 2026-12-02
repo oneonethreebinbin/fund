@@ -33,8 +33,11 @@ const TOKEN_KEY = 'fund_monitor_token';
 
 /**
  * API 基地址：默认空串（同源相对路径，本地走 vite 代理）。
- * 部署到 CF Pages 时设置 VITE_API_BASE=https://<后端>.onrender.com 跨域直连后端，
- * 不依赖 Pages 的 _redirects 代理（新版构建系统对外部 200 代理不生效）。
+ *
+ * 生产只有两种联通方式，且只应启用其中一条：
+ *   方式 A（推荐）：构建时设置 VITE_API_BASE=https://<后端域名>，前端直连后端，跨域走 CORS；
+ *   方式 B：不设 VITE_API_BASE，请求同源 /api，由 web/public/_redirects 反向代理到后端。
+ * 两者同时配置时以 VITE_API_BASE 为准（方式 A 优先），_redirects 只是兜底。
  */
 const API_BASE: string = import.meta.env.VITE_API_BASE ?? '';
 

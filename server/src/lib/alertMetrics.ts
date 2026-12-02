@@ -1,5 +1,12 @@
 import type { AlertMetric } from '../contracts/index.js';
 
+/**
+ * 计算提醒指标时读取的净值行数上限。
+ * 净值只保留 2020-01-01 起的数据（约 6 年 ≈ 1470 个交易日），取 2000 行即覆盖全部入库历史；
+ * 这样 drawdown / new_high 里的「历史高点」才是真的全部历史，而不是最近一年半。
+ */
+export const ALERT_METRIC_NAV_LIMIT = 2000;
+
 export interface NavRowForMetric {
   nav_date: Date;
   unit_nav: string;

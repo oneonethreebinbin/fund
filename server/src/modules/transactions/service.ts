@@ -83,7 +83,8 @@ export const transactionsService = {
   async update(userId: number, id: number, input: z.infer<typeof createTransactionSchema>) {
     const fund = await pool.query('SELECT 1 FROM funds WHERE code = $1 AND archived_at IS NULL', [input.fundCode]);
     if (!fund.rowCount) throw new NotFoundError(`基金 ${input.fundCode}（请先在基金库中添加）`);
-    const tradeDate = input.afterCutoff ? nextTradingDate(input.tradeDate) : input.tradeDate;
+    // 修正走的是「这条记录存的是什么」，日期按用户填的写死：
+    // 不再套用 afterCutoff 顺延，否则改一条已经顺延过的记录会再往后跳一个交易日。
     const ok = await transactionsRepository.update(id, userId, {
       userId,
       fundCode: input.fundCode,
@@ -91,7 +92,7 @@ export const transactionsService = {
       shares: input.shares,
       amount: input.amount,
       fee: input.fee,
-      tradeDate,
+      tradeDate: input.tradeDate,
       settleDate: input.settleDate,
       accountId: input.accountId,
       note: input.note,
