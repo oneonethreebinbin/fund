@@ -33,7 +33,8 @@ const myAlerts = ref<AlertDTO[]>([]);
 const myEvents = ref<AlertEventDTO[]>([]);
 const myDcaPlans = ref<DcaPlanDTO[]>([]);
 
-const period = ref<'1m' | '3m' | '1y' | '3y'>('1y');
+type Period = '1m' | '3m' | '1y' | '3y';
+const period = ref<Period>('1y');
 const periodOptions = [
   { label: '近 1 月', value: '1m' },
   { label: '近 3 月', value: '3m' },
@@ -145,6 +146,20 @@ const compareOption = computed(() => {
 const latest = computed(() => {
   const items = nav.value?.items ?? [];
   return items.length ? items[items.length - 1]! : null;
+});
+
+/* 走势图时间窗：时间选项就在这张图的标题行，选了就只画对应区间 */
+const PERIOD_DAYS: Record<Period, number> = { '1m': 31, '3m': 92, '1y': 366, '3y': 1096 };
+const chartItems = computed(() => {
+  const items = nav.value?.items ?? [];
+  if (items.length < 2) return items;
+  const lastDate = items[items.length - 1]!.navDate;
+  const from = new Date(`${lastDate}T00:00:00Z`);
+  from.setUTCDate(from.getUTCDate() - PERIOD_DAYS[period.value]);
+  const since = from.toISOString().slice(0, 10);
+  const cut = items.filter((i) => i.navDate >= since);
+  /* 区间内数据不足两个点时退回全量，避免图上一条线都画不出来 */
+  return cut.length >= 2 ? cut : items;
 });
 
 /* 回撤水下曲线：相对历史高点的回撤随时间变化，只陈述事实 */
@@ -346,9 +361,6 @@ onMounted(load);
         </h2>
         <p class="page-sub" v-if="fund">{{ fund.manager ? `基金经理 ${fund.manager}` : '' }}{{ fund.company ? ` · ${fund.company}` : '' }}</p>
       </div>
-      <el-radio-group v-model="period" size="small">
-        <el-radio-button v-for="p in periodOptions" :key="p.value" :value="p.value">{{ p.label }}</el-radio-button>
-      </el-radio-group>
     </div>
 
     <!-- 最新净值 -->
@@ -423,8 +435,13 @@ onMounted(load);
 
     <!-- 净值走势 -->
     <section class="panel" v-loading="loading">
-      <h3 class="panel-title">净值走势</h3>
-      <NavChart v-if="nav?.items.length" :items="nav.items" :thresholds="navThresholds" :height="300" />
+      <div class="chart-head">
+        <h3 class="panel-title">净值走势</h3>
+        <el-radio-group v-model="period" size="small">
+          <el-radio-button v-for="p in periodOptions" :key="p.value" :value="p.value">{{ p.label }}</el-radio-button>
+        </el-radio-group>
+      </div>
+      <NavChart v-if="chartItems.length" :items="chartItems" :thresholds="navThresholds" :height="300" />
       <el-empty v-else-if="!loading" description="暂无净值数据" />
     </section>
 
@@ -579,6 +596,17 @@ onMounted(load);
 .code { font-size: 14px; color: var(--ink-dim); margin-left: 8px; font-weight: 500; }
 .type-tag { margin-left: 10px; vertical-align: 2px; }
 
+/* 净值走势标题行：标题在左，时间选项在右，就落在折线图正上方 */
+.chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.chart-head .panel-title { margin: 0; }
+
 .latest { margin-bottom: 14px; }
 .latest-main { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
 .latest-label { font-size: 13px; color: var(--ink-dim); }
@@ -656,6 +684,8 @@ onMounted(load);
 
 @media (max-width: 768px) {
   .page-head .el-radio-group { width: 100%; }
+  .chart-head { gap: 8px; }
+  .chart-head .el-radio-group { width: 100%; }
   .latest { margin-bottom: 12px; }
   .latest-main { flex-wrap: wrap; gap: 4px 10px; }
   .latest-nav { font-size: 26px; }
