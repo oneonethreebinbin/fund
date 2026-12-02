@@ -26,7 +26,7 @@ export interface NavFetchResult {
   nav: NavPoint[];
 }
 
-export const PARSER_VERSION = 'eastmoney-pingzhongdata-v2';
+export const PARSER_VERSION = 'eastmoney-pingzhongdata-v3';
 export const HOLDINGS_PARSER_VERSION = 'eastmoney-jjcc-v1';
 
 /** 净值历史只保留近 6 年，控制首次回填与每日抓取的数据量 */
@@ -79,8 +79,12 @@ export function validateNavSeries(points: NavPoint[]): NavPoint[] {
   return sorted;
 }
 
+/**
+ * pingzhongdata 的时间戳是「北京时间的零点」（00:00 +08:00 = 前一日 16:00 UTC）。
+ * 直接 toISOString 取日期会整体早一天（净值会落到周末上去），必须按东八区换算。
+ */
 function isoDate(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
+  return new Date(ms + 8 * 3600_000).toISOString().slice(0, 10);
 }
 
 /** 解析 pingzhongdata/{code}.js 文本为领域模型 */
