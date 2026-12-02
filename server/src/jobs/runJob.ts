@@ -9,10 +9,14 @@ export { isTradingDate, isTradingSession, shanghaiClock, todayIso, HOLIDAYS } fr
  * 运行带数据库锁与 job_runs 记录的任务：
  * advisory lock 保证同一任务全局只有一个执行者；执行结果写入 job_runs；
  * JOB_LOCK_TIMEOUT_SECONDS 超时判定为失败并释放锁，避免任务卡死锁被永久占用。
+ *
+ * @param hooks.onStarted 抢到锁并写入 job_runs 后立即回调（携带 jobRunId）。
+ *   手动触发的 HTTP 接口据此可以「立刻返回 202」而不必等整轮任务跑完。
  */
 export async function runJob<T>(
   jobName: string,
-  fn: (client: PoolClient, watermark: Record<string, unknown> | null) => Promise<{ result: T; watermark?: Record<string, unknown> }>
+  fn: (client: PoolClient, watermark: Record<string, unknown> | null) => Promise<{ result: T; watermark?: Record<string, unknown> }>,
+  hooks?: { onStarted?: (jobRunId: number) => void }
 ): Promise<{ jobRunId: number | null; status: 'succeeded' | 'failed' | 'skipped'; result?: T; error?: string }> {
   const client = await pool.connect();
   let locked = false;
@@ -36,6 +40,7 @@ export async function runJob<T>(
       [jobName]
     );
     const jobRunId = run.rows[0]!.id;
+    hooks?.onStarted?.(jobRunId);
 
     let timeoutTimer: NodeJS.Timeout | null = null;
     try {

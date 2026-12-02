@@ -48,8 +48,10 @@ async function monitoredCodes(): Promise<Set<string>> {
 export const discoveryService = {
   /** 热门榜：东财排行 + 目录补类型 + 已监测标注。榜单为公开历史收益数据，仅展示不推荐 */
   async hotFunds(ft: string, sort: RankSort, pageIndex: number, pageSize: number): Promise<HotFundListDTO> {
+    const page = Math.max(1, Math.trunc(Number(pageIndex)) || 1);
+    const size = Math.min(50, Math.max(1, Math.trunc(Number(pageSize)) || 20));
     const [rank, monitored, catalog] = await Promise.all([
-      getRank(ft, sort, pageIndex, pageSize),
+      getRank(ft, sort, page, size),
       monitoredCodes(),
       getCatalog().catch((err) => {
         // 目录只为补类型文本，失败时榜单仍可用（typeText 留空）
@@ -94,8 +96,12 @@ export const discoveryService = {
       return c.code.startsWith(q) || c.name.includes(key.trim()) || c.pinyin.startsWith(q) || c.pinyinFull.includes(q);
     });
 
-    const start = (pageIndex - 1) * pageSize;
-    const items: FundCatalogItemDTO[] = matched.slice(start, start + pageSize).map((c) => ({
+    // 显式转数字：分页参数是 query string，`start + pageSize` 一旦拼接成字符串
+    // 就会变成 slice(20, '2020') 这种越界上界，一次返回整库
+    const size = Math.min(50, Math.max(1, Math.trunc(Number(pageSize)) || 20));
+    const page = Math.max(1, Math.trunc(Number(pageIndex)) || 1);
+    const start = (page - 1) * size;
+    const items: FundCatalogItemDTO[] = matched.slice(start, start + size).map((c) => ({
       code: c.code,
       name: c.name,
       type: mapFundType(c.typeText),
@@ -103,6 +109,6 @@ export const discoveryService = {
       inMonitor: monitored.has(c.code),
     }));
 
-    return { page: pageIndex, pageSize, total: matched.length, items };
+    return { page, pageSize: size, total: matched.length, items };
   },
 };

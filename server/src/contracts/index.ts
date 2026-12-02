@@ -144,8 +144,11 @@ export interface PositionItemDTO {
 }
 
 export interface HoldingsSummaryDTO {
+  /** 持仓组合的「最新净值日」：所有持有且有净值数据的基金里最新的 nav_date */
   asOfDate: string | null;
   totalCost: string;
+  /** 累计投入本金（所有申购的金额+手续费，含已清仓部分）：totalReturnPct 的分母 */
+  totalInvested: string;
   totalValue: string;
   totalReturn: string;
   totalReturnPct: string;

@@ -12,9 +12,14 @@ const tx = (fund_code: string, type: string, shares: string, amount: string, fee
   fee,
 });
 
-const nav = (fund_code: string, unit_nav: string, daily_return: string | null = null): LedgerNavRow => ({
+const nav = (
+  fund_code: string,
+  unit_nav: string,
+  daily_return: string | null = null,
+  nav_date = new Date('2026-01-05T00:00:00Z')
+): LedgerNavRow => ({
   fund_code,
-  nav_date: new Date('2026-01-05T00:00:00Z'),
+  nav_date,
   unit_nav,
   daily_return,
 });
@@ -95,7 +100,72 @@ describe('summarizeLedgers', () => {
     expect(s.totalRealized).toBe('150.00'); // A:90 + B:60
     // 修复点：totalReturn = 市值 - 成本 + 已实现，而不是漏掉已实现收益
     expect(s.totalReturn).toBe('350.00');
-    expect(s.totalReturnPct).toBe('17.50');
+    // 收益率分母是「累计投入」（A 1010 + B 2000 = 3010），不是当前持仓成本 2000：
+    // 否则清仓基金赚到的钱会被除以一个更小的分母
+    expect(s.totalInvested).toBe('3010.00');
+    expect(s.totalReturnPct).toBe('11.63');
+  });
+
+  it('全部清仓后累计收益率仍按累计投入计算，不会假成 0.00%', () => {
+    const ledgers = buildLedgers([
+      tx('A', 'buy', '100', '1000', '10'),
+      tx('A', 'sell', '100', '1100', '0'),
+    ]);
+    const s = summarizeLedgers(
+      ledgers,
+      new Map(),
+      new Map<string, { name: string; type: FundType }>([['A', { name: '基金A', type: 'equity' }]]),
+      new Map()
+    );
+    expect(s.positions).toHaveLength(0);
+    expect(s.totalCost).toBe('0.00');
+    expect(s.totalInvested).toBe('1010.00');
+    expect(s.totalReturn).toBe('90.00');
+    // 90 / 1010 = 8.91%
+    expect(s.totalReturnPct).toBe('8.91');
+    expect(s.asOfDate).toBeNull();
+  });
+
+  it('部分赎回不会把累计收益率放大（分母不随赎回缩水）', () => {
+    // 投入 1000 买 100 份；净值涨到 12 时卖出一半 50 份，得 600
+    const ledgers = buildLedgers([
+      tx('A', 'buy', '100', '1000', '0'),
+      tx('A', 'sell', '50', '600', '0'),
+    ]);
+    const navMap = new Map<string, LedgerNavRow>([['A', nav('A', '12')]]);
+    const s = summarizeLedgers(
+      ledgers,
+      navMap,
+      new Map<string, { name: string; type: FundType }>([['A', { name: '基金A', type: 'equity' }]]),
+      new Map([['A', new Decimal(100)]])
+    );
+    expect(s.totalCost).toBe('500.00');
+    expect(s.totalValue).toBe('600.00');
+    expect(s.totalRealized).toBe('100.00');
+    expect(s.totalReturn).toBe('200.00');
+    // 200 / 1000 = 20.00%（旧口径 200 / 500 = 40%，越卖越高）
+    expect(s.totalInvested).toBe('1000.00');
+    expect(s.totalReturnPct).toBe('20.00');
+  });
+
+  it('asOfDate 取「有净值持仓里最新的净值日」，与市值排序无关', () => {
+    const ledgers = buildLedgers([
+      // A 市值更大但净值滞后，B 市值小但净值最新
+      tx('A', 'buy', '1000', '10000', '0'),
+      tx('B', 'buy', '10', '100', '0'),
+    ]);
+    const navMap = new Map<string, LedgerNavRow>([
+      ['A', nav('A', '11', '1.5', new Date('2026-01-05T00:00:00Z'))],
+      ['B', nav('B', '10', '0.5', new Date('2026-01-08T00:00:00Z'))],
+    ]);
+    const fundMap = new Map<string, { name: string; type: FundType }>([
+      ['A', { name: '基金A', type: 'equity' }],
+      ['B', { name: '基金B', type: 'bond' }],
+    ]);
+    const s = summarizeLedgers(ledgers, navMap, fundMap, new Map());
+    // 市值排序下 positions[0] 是 A（2026-01-05），但 asOfDate 应是 2026-01-08
+    expect(s.positions[0]!.fundCode).toBe('A');
+    expect(s.asOfDate).toBe('2026-01-08');
   });
 
   it('无净值时市值与当日盈亏为 null，不伪造收益', () => {

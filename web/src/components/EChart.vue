@@ -72,7 +72,9 @@ onUnmounted(() => {
   chart = null;
 });
 
-watch(() => props.option, render, { deep: true });
+// option 由父组件的 computed 生成，引用变化即代表需要重绘。
+// 不做 deep 遍历：盘中每 3 秒一帧时，deep 会把几百点的序列整棵树走一遍，纯属浪费。
+watch(() => props.option, render);
 </script>
 
 <template>

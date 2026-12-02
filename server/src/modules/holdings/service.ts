@@ -37,15 +37,12 @@ export const holdingsService = {
     const ledgers = buildLedgers(txRows);
     /* 当日盈亏只看「最新净值日之前」就持有的份额：当日买入已按当日净值成交，不该再吃这一天的涨跌 */
     const sharesBeforeNav = buildSharesBeforeNav(txRows, navMap);
-    const { positions, totalCost, totalValue, dayProfit, totalReturn, totalReturnPct } = summarizeLedgers(
-      ledgers,
-      navMap,
-      fundMap,
-      sharesBeforeNav
-    );
+    const { asOfDate, positions, totalCost, totalInvested, totalValue, dayProfit, totalReturn, totalReturnPct } =
+      summarizeLedgers(ledgers, navMap, fundMap, sharesBeforeNav);
     return {
-      asOfDate: positions[0]?.navDate ?? null,
+      asOfDate,
       totalCost,
+      totalInvested,
       totalValue,
       totalReturn,
       totalReturnPct,

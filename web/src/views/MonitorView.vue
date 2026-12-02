@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { FullScreen, Refresh } from '@element-plus/icons-vue';
 import { api } from '@/api';
-import type { AlertDTO, DashboardDTO, HotFundListDTO, MarketSnapshotDTO, PortfolioAnalyticsDTO } from '@/api/types';
+import type { AlertDTO, DashboardDTO, HotFundListDTO, PortfolioAnalyticsDTO, PortfolioIntradayDTO } from '@/api/types';
 import { FUND_TYPE_LABEL, fmtDate, fmtMoney, fmtPct, toneClass } from '@/utils/format';
 import { useMarketStream } from '@/composables/useMarketStream';
 import SignalLamp from '@/components/SignalLamp.vue';
@@ -37,31 +37,45 @@ async function load() {
     lampRules.value = rules;
     analysis.value = ana;
     hot.value = hotList;
-    applyLive(live.value);
   } finally {
     loading.value = false;
   }
 }
 
-/* 实时推送：指数点位 + 盘中估算（3 秒一帧），静默合并进页面 */
+/* 实时推送：指数点位 + 盘中估算（3 秒一帧）。
+   走独立计算属性，不改写 data.value —— 否则每帧都会让趋势图等 computed 重算并整块重绘。 */
 const { snapshot: live, connected: liveConnected } = useMarketStream();
 
-function applyLive(s: MarketSnapshotDTO | null) {
-  const d = data.value;
-  if (!s || !d) return;
-  const tradeDate = s.asOf.slice(0, 10);
-  const indexMap = new Map(s.indices.map((i) => [i.indexCode, i]));
+const liveIndexMap = computed(() => new Map((live.value?.indices ?? []).map((i) => [i.indexCode, i])));
+const liveTradeDate = computed(() => live.value?.asOf.slice(0, 10) ?? null);
 
-  const indices = d.indices.map((ix) => {
-    const q = indexMap.get(ix.indexCode);
+const indices = computed(() => {
+  const list = data.value?.indices ?? [];
+  const tradeDate = liveTradeDate.value;
+  if (!tradeDate) return list;
+  return list.map((ix) => {
+    const q = liveIndexMap.value.get(ix.indexCode);
     return q ? { ...ix, tradeDate, close: String(q.close), changePct: String(q.changePct) } : ix;
   });
+});
 
+/** 盘中估算：优先用实时快照按持仓市值加权，没有连接时回退服务端快照 */
+const intraday = computed<PortfolioIntradayDTO | null>(() => {
+  const d = data.value;
+  if (!d) return null;
+  const s = live.value;
+  if (!s) return d.intraday;
   const fundMap = new Map(s.funds.map((f) => [f.fundCode, f]));
   const funds = d.summary.positions.flatMap((p) => {
     const f = fundMap.get(p.fundCode);
     return f
-      ? [{ fundCode: p.fundCode, fundName: p.fundName, asOf: s.asOf, estChangePct: f.estChangePct.toFixed(4), coveragePct: f.coveragePct.toFixed(2) }]
+      ? [{
+          fundCode: p.fundCode,
+          fundName: p.fundName,
+          asOf: s.asOf,
+          estChangePct: f.estChangePct.toFixed(4),
+          coveragePct: f.coveragePct.toFixed(2),
+        }]
       : [];
   });
   let weighted = 0;
@@ -73,15 +87,8 @@ function applyLive(s: MarketSnapshotDTO | null) {
     weighted += mv * f.estChangePct;
     base += mv;
   }
-
-  data.value = {
-    ...d,
-    indices,
-    intraday: { asOf: s.asOf, estChangePct: base > 0 ? (weighted / base).toFixed(4) : null, funds },
-  };
-}
-
-watch(live, applyLive);
+  return { asOf: s.asOf, estChangePct: base > 0 ? (weighted / base).toFixed(4) : null, funds };
+});
 
 /* 30 秒静默轮询：页面隐藏时跳过 */
 function poll() {
@@ -127,7 +134,6 @@ onBeforeUnmount(() => {
 
 /* ---------- 态势条 ---------- */
 const summary = computed(() => data.value?.summary);
-const intraday = computed(() => data.value?.intraday ?? null);
 const xirrPct = computed(() => analysis.value?.xirr.pct ?? null);
 
 /* ---------- 信号灯 ---------- */
@@ -181,9 +187,6 @@ const trendOption = computed(() => {
   };
 });
 
-/* ---------- 指数行情 ---------- */
-const indices = computed(() => data.value?.indices ?? []);
-
 /* ---------- 持仓表现：盘中估算优先，缺省回退净值口径 ---------- */
 const posRows = computed(() => {
   const estMap = new Map((intraday.value?.funds ?? []).map((f) => [f.fundCode, f]));
@@ -191,12 +194,15 @@ const posRows = computed(() => {
     .map((p) => {
       const est = estMap.get(p.fundCode);
       const estPct = est && est.estChangePct !== null ? Number(est.estChangePct) : null;
-      const dayPct = estPct !== null ? estPct : Number(p.dailyReturnPct);
+      // dailyReturnPct 可能为 null（无净值或涨跌幅缺失）：Number(null) 是 0，
+      // 不判空就会把「没有数据」显示成「0.00%」
+      const navPct = p.dailyReturnPct === null ? null : Number(p.dailyReturnPct);
+      const dayPct = estPct !== null ? estPct : navPct;
       return {
         fundCode: p.fundCode,
         fundName: p.fundName,
         marketValue: p.marketValue,
-        dayPct: Number.isFinite(dayPct as number) ? (dayPct as number) : null,
+        dayPct: dayPct !== null && Number.isFinite(dayPct) ? dayPct : null,
         dayProfit: estPct !== null ? (Number(p.marketValue) * estPct) / 100 : p.dayProfit,
         totalReturnPct: p.totalReturnPct,
         isEst: estPct !== null,

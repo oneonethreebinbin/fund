@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Refresh } from '@element-plus/icons-vue';
 import { api } from '@/api';
-import type { DashboardDTO, IndexSeriesDTO, MarketSnapshotDTO, PortfolioAnalyticsDTO } from '@/api/types';
+import type { DashboardDTO, IndexSeriesDTO, PortfolioAnalyticsDTO, PortfolioIntradayDTO } from '@/api/types';
 import { fmtMoney, fmtPct, fmtDate, fmtDateTime, toneClass, METRIC_LABEL, DIRECTION_LABEL } from '@/utils/format';
 import { useMarketStream } from '@/composables/useMarketStream';
 import SignalLamp from '@/components/SignalLamp.vue';
@@ -28,28 +28,27 @@ async function load() {
     data.value = d;
     lampRules.value = rules;
     analysis.value = ana;
-    applyLive(live.value);
   } finally {
     loading.value = false;
   }
 }
 
 /* 交易时段每分钟静默刷新；非交易时段 5 分钟一次 */
-/* 实时推送：指数与盘中估算合并进页面状态，不再轮询 */
+/* 实时推送：指数与盘中估算放在独立的计算属性里，**不再改写 data.value**。
+   否则每 3 秒一帧都会生成新的 data 对象，让组合走势/回撤/行业/收益榜这些
+   依赖 data 的 computed 全部重算，5 张图跟着整块重绘。 */
 const { snapshot: live, connected: liveConnected } = useMarketStream();
 
-function applyLive(s: MarketSnapshotDTO | null) {
-  const d = data.value;
-  if (!s || !d) return;
-  const tradeDate = s.asOf.slice(0, 10);
-  const indexMap = new Map(s.indices.map((i) => [i.indexCode, i]));
+const liveIndexMap = computed(() => new Map((live.value?.indices ?? []).map((i) => [i.indexCode, i])));
+const liveTradeDate = computed(() => live.value?.asOf.slice(0, 10) ?? null);
 
-  const indices = d.indices.map((ix) => {
-    const q = indexMap.get(ix.indexCode);
-    return q ? { ...ix, tradeDate, close: String(q.close), changePct: String(q.changePct) } : ix;
-  });
-  const indexSeries = d.indexSeries.map((ser) => {
-    const q = indexMap.get(ser.indexCode);
+/** 指数迷你走势 + 最新点位：只依赖 live 快照，盘中每帧更新（图很小，代价可忽略） */
+const indexSeries = computed<IndexSeriesDTO[]>(() => {
+  const series = data.value?.indexSeries ?? [];
+  const tradeDate = liveTradeDate.value;
+  if (!tradeDate) return series;
+  return series.map((ser) => {
+    const q = liveIndexMap.value.get(ser.indexCode);
     if (!q) return ser;
     const points = [...ser.points];
     const last = points[points.length - 1];
@@ -57,12 +56,25 @@ function applyLive(s: MarketSnapshotDTO | null) {
     else points.push({ date: tradeDate, close: String(q.close) });
     return { ...ser, changePct: String(q.changePct), points };
   });
+});
 
+/** 盘中估算：优先用实时快照按持仓市值加权，没有连接时回退服务端快照 */
+const intraday = computed<PortfolioIntradayDTO | null>(() => {
+  const d = data.value;
+  if (!d) return null;
+  const s = live.value;
+  if (!s) return d.intraday;
   const fundMap = new Map(s.funds.map((f) => [f.fundCode, f]));
   const funds = d.summary.positions.flatMap((p) => {
     const f = fundMap.get(p.fundCode);
     return f
-      ? [{ fundCode: p.fundCode, fundName: p.fundName, asOf: s.asOf, estChangePct: f.estChangePct.toFixed(4), coveragePct: f.coveragePct.toFixed(2) }]
+      ? [{
+          fundCode: p.fundCode,
+          fundName: p.fundName,
+          asOf: s.asOf,
+          estChangePct: f.estChangePct.toFixed(4),
+          coveragePct: f.coveragePct.toFixed(2),
+        }]
       : [];
   });
   let weighted = 0;
@@ -74,20 +86,8 @@ function applyLive(s: MarketSnapshotDTO | null) {
     weighted += mv * f.estChangePct;
     base += mv;
   }
-
-  data.value = {
-    ...d,
-    indices,
-    indexSeries,
-    intraday: {
-      asOf: s.asOf,
-      estChangePct: base > 0 ? (weighted / base).toFixed(4) : null,
-      funds,
-    },
-  };
-}
-
-watch(live, applyLive);
+  return { asOf: s.asOf, estChangePct: base > 0 ? (weighted / base).toFixed(4) : null, funds };
+});
 
 const isLit = (ruleId: number) => (data.value?.recentEvents ?? []).some((ev) => ev.alertId === ruleId && ev.state === 'entered');
 const anyLit = computed(() => lampRules.value.some((r) => r.enabled && isLit(r.id)));
@@ -98,7 +98,7 @@ async function sync() {
     const res = await api.sync('all');
     if (res.status === 'failed') ElMessage.error(`同步执行失败：${res.error ?? '未知错误'}`);
     else if (res.status === 'skipped') ElMessage.warning('已有同类型任务在执行中，请稍后');
-    else ElMessage.success('已触发同步，数据更新后自动刷新');
+    else ElMessage.success('同步已在后台开始，完成后页面会自动刷新');
     setTimeout(load, 2500);
   } finally {
     syncing.value = false;
@@ -108,7 +108,6 @@ async function sync() {
 const summary = computed(() => data.value?.summary);
 
 /* 盘中估算：按季报前十大重仓股实时行情推算，官方净值披露前参考 */
-const intraday = computed(() => data.value?.intraday ?? null);
 const intradayMap = computed(
   () => new Map((intraday.value?.funds ?? []).map((f) => [f.fundCode, f]))
 );
@@ -182,7 +181,7 @@ const statCards = computed(() => {
   if (!s) return [];
   return [
     { label: '持仓市值', value: `¥${fmtMoney(s.totalValue)}`, tone: '', sub: `成本 ¥${fmtMoney(s.totalCost)}` },
-    { label: '累计收益', value: `${fmtMoney(s.totalReturn, 2)}`, tone: toneClass(s.totalReturn), sub: fmtPct(s.totalReturnPct), sign: true },
+    { label: '累计收益', value: `${fmtMoney(s.totalReturn, 2)}`, tone: toneClass(s.totalReturn), sub: `${fmtPct(s.totalReturnPct)} · 投入 ¥${fmtMoney(s.totalInvested)}`, sign: true },
     { label: '当日盈亏', value: `${fmtMoney(s.dayProfit, 2)}`, tone: toneClass(s.dayProfit), sub: '按最新净值日涨跌估算', sign: true },
     { label: '净值截至', value: fmtDate(s.asOfDate), tone: '', sub: '收盘净值口径，非实时' },
   ];
@@ -508,8 +507,8 @@ onMounted(() => load());
     <!-- 大盘指数：数值 + 60 日迷你走势 -->
     <section class="panel">
       <h2 class="panel-title">大盘指数</h2>
-      <div v-if="(data?.indexSeries ?? []).length" class="index-grid">
-        <div v-for="s in data!.indexSeries" :key="s.indexCode" class="index-cell">
+      <div v-if="indexSeries.length" class="index-grid">
+        <div v-for="s in indexSeries" :key="s.indexCode" class="index-cell">
           <div class="index-info">
             <span class="index-name">{{ s.indexName }}</span>
             <span class="num index-close" :class="toneClass(s.changePct)">{{ fmtMoney(s.points[s.points.length - 1]?.close) }}</span>

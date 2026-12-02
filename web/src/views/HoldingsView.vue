@@ -342,20 +342,40 @@ async function doImport() {
       bad.push({ index: i - start, message: `第 ${i + 1} 行类型无法识别（申购/赎回/现金分红/红利再投）` });
       continue;
     }
-    if (!Number.isFinite(sharesNum) || sharesNum <= 0) {
-      bad.push({ index: i - start, message: `第 ${i + 1} 行份额无效` });
-      continue;
-    }
-    if (!Number.isFinite(amountNum) || amountNum < 0) {
-      bad.push({ index: i - start, message: `第 ${i + 1} 行金额无效` });
-      continue;
+    const sharesOk = Number.isFinite(sharesNum) && sharesNum > 0;
+    const amountOk = Number.isFinite(amountNum) && amountNum >= 0;
+    // 各类型必填项不同（与后端 createTransactionSchema 一致）：
+    // 现金分红没有份额（导出文件里就是 0），红利再投没有成交金额。
+    let rowShares = sharesNum;
+    let rowAmount = amountNum;
+    if (type === 'cash_dividend') {
+      if (!Number.isFinite(amountNum) || amountNum <= 0) {
+        bad.push({ index: i - start, message: `第 ${i + 1} 行分红金额应为正数` });
+        continue;
+      }
+      rowShares = sharesOk ? sharesNum : 0;
+    } else if (type === 'reinvest_dividend') {
+      if (!sharesOk) {
+        bad.push({ index: i - start, message: `第 ${i + 1} 行份额无效` });
+        continue;
+      }
+      rowAmount = Number.isFinite(amountNum) && amountNum > 0 ? amountNum : 0;
+    } else {
+      if (!sharesOk) {
+        bad.push({ index: i - start, message: `第 ${i + 1} 行份额无效` });
+        continue;
+      }
+      if (!amountOk) {
+        bad.push({ index: i - start, message: `第 ${i + 1} 行金额无效` });
+        continue;
+      }
     }
     items.push({
       tradeDate: date!.trim(),
       fundCode: code!.trim(),
       type,
-      shares: sharesNum,
-      amount: amountNum,
+      shares: rowShares,
+      amount: rowAmount,
       fee: Number.isFinite(Number(fee)) ? Math.max(0, Number(fee)) : 0,
       accountId: (account ?? '').trim() || 'default',
       note: (note ?? '').trim() || undefined,
@@ -475,7 +495,9 @@ onMounted(async () => {
       <div class="panel stat">
         <span class="stat-label">累计收益</span>
         <span class="stat-value num" :class="toneClass(summary.totalReturnPct)">{{ fmtMoney(summary.totalReturn) }}</span>
-        <span class="stat-sub" :class="toneClass(summary.totalReturnPct)">{{ fmtPct(summary.totalReturnPct) }}（含已实现收益）</span>
+        <span class="stat-sub" :class="toneClass(summary.totalReturnPct)">
+          {{ fmtPct(summary.totalReturnPct) }} · 累计投入 ¥{{ fmtMoney(summary.totalInvested) }}
+        </span>
       </div>
       <div class="panel stat">
         <span class="stat-label">当日盈亏</span>

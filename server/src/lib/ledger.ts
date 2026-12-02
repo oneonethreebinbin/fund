@@ -11,6 +11,8 @@ export interface FundLedger {
   shares: Decimal;
   costBasis: Decimal;
   realized: Decimal;
+  /** 累计投入本金（所有申购的金额+手续费），只增不减：用于累计收益率的稳定分母 */
+  invested: Decimal;
 }
 
 export interface LedgerTxRow {
@@ -41,7 +43,7 @@ export function buildLedgers(rows: LedgerTxRow[]): Map<string, FundLedger> {
   for (const r of rows) {
     let l = ledgers.get(r.fund_code);
     if (!l) {
-      l = { shares: ZERO, costBasis: ZERO, realized: ZERO };
+      l = { shares: ZERO, costBasis: ZERO, realized: ZERO, invested: ZERO };
       ledgers.set(r.fund_code, l);
     }
     const shares = D(r.shares);
@@ -51,6 +53,7 @@ export function buildLedgers(rows: LedgerTxRow[]): Map<string, FundLedger> {
       case 'buy': {
         l.shares = l.shares.plus(shares);
         l.costBasis = l.costBasis.plus(amount).plus(fee);
+        l.invested = l.invested.plus(amount).plus(fee);
         break;
       }
       case 'sell': {
@@ -92,6 +95,8 @@ function prevNav(latestNav: Decimal, dailyReturnPct: string): Decimal | null {
  * 由账本汇总持仓明细与组合总计（Decimal 精确）。
  * 关键口径：已实现收益（分红、部分/全额赎回的价差）必须计入组合总收益——
  * 全额赎回的基金会从 positions 消失（shares=0），但其 realized 仍要累加到 totalReturn。
+ * 累计收益率的分母用「累计投入本金」而不是「当前持仓成本」：后者会随赎回缩水，
+ * 把同一笔利润除以更小的分母，越卖收益率越高；全部清仓时分母变 0，收益率会假成 0.00%。
  * 总计字段直接返回十进制字符串，与 HoldingsSummaryDTO 契约一致。
  *
  * @param sharesBeforeNav 每只基金「最新净值日之前」就持有的份额：当日盈亏只算这部分，
@@ -103,8 +108,11 @@ export function summarizeLedgers(
   fundMap: Map<string, { name: string; type: FundType }>,
   sharesBeforeNav: Map<string, Decimal>
 ): {
+  /** 最新净值日：持仓中所有「有净值」基金里最新的那个 nav_date（不是随便一只持仓的日期） */
+  asOfDate: string | null;
   positions: PositionItemDTO[];
   totalCost: string;
+  totalInvested: string;
   totalValue: string;
   totalRealized: string;
   dayProfit: string;
@@ -113,19 +121,30 @@ export function summarizeLedgers(
 } {
   const positions: PositionItemDTO[] = [];
   let totalCost = ZERO;
+  let totalInvested = ZERO;
   let totalValue = ZERO;
   let totalRealized = ZERO;
   let dayProfitTotal = ZERO;
+  let asOfDateMs = Number.NEGATIVE_INFINITY;
+  let asOfDate: string | null = null;
 
   for (const [fundCode, ledger] of ledgers) {
-    // 已实现收益无论当前是否仍持有都计入总计（现金分红 + 卖出价差）
+    // 已实现收益与累计投入无论当前是否仍持有都计入总计（分红、清仓后的价差）
     totalRealized = totalRealized.plus(ledger.realized);
+    totalInvested = totalInvested.plus(ledger.invested);
     if (ledger.shares.lte(0)) continue;
 
     const info = fundMap.get(fundCode);
     const nav = navMap.get(fundCode);
     const latestNav = nav ? D(nav.unit_nav) : null;
     const marketValue = latestNav !== null ? ledger.shares.mul(latestNav) : null;
+    if (nav) {
+      const ms = nav.nav_date.getTime();
+      if (ms > asOfDateMs) {
+        asOfDateMs = ms;
+        asOfDate = nav.nav_date.toISOString().slice(0, 10);
+      }
+    }
     const dailyReturnPct = nav?.daily_return ?? null;
     /* 当日盈亏 = 净值日之前就持有的份额 × (当日净值 − 前一净值)。
        当日买入的部分成交价已经是当日净值，不能再吃这一天的涨跌，否则会凭空多出一笔亏损/盈利。 */
@@ -160,10 +179,12 @@ export function summarizeLedgers(
   positions.sort((a, b) => Number(b.marketValue ?? 0) - Number(a.marketValue ?? 0));
 
   const totalReturn = totalValue.minus(totalCost).plus(totalRealized);
-  const totalReturnPct = totalCost.gt(0) ? totalReturn.div(totalCost).mul(100).toFixed(2) : '0.00';
+  const totalReturnPct = totalInvested.gt(0) ? totalReturn.div(totalInvested).mul(100).toFixed(2) : '0.00';
   return {
+    asOfDate,
     positions,
     totalCost: totalCost.toFixed(2),
+    totalInvested: totalInvested.toFixed(2),
     totalValue: totalValue.toFixed(2),
     totalRealized: totalRealized.toFixed(2),
     dayProfit: dayProfitTotal.toFixed(2),

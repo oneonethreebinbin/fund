@@ -90,7 +90,7 @@ export interface PositionItemDTO {
   totalReturn: string | null; totalReturnPct: string | null; dailyReturnPct: string | null; dayProfit: string | null;
 }
 export interface HoldingsSummaryDTO {
-  asOfDate: string | null; totalCost: string; totalValue: string; totalReturn: string;
+  asOfDate: string | null; totalCost: string; totalInvested: string; totalValue: string; totalReturn: string;
   totalReturnPct: string; dayProfit: string; positions: PositionItemDTO[];
 }
 export interface IndustryWeightDTO { name: string; weight: string; }

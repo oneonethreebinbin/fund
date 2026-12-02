@@ -55,9 +55,9 @@ dcaRouter.get(
   '/orders',
   validate({ query: listOrdersQuerySchema }),
   asyncHandler(async (req, res) => {
-    const q = req.query as unknown as { status: DcaOrderStatus | 'all'; limit: number };
+    const q = req.query as unknown as { status: DcaOrderStatus | 'all'; limit?: number };
     res.json(
-      await dcaService.listOrders(req.user!.userId, q.status === 'all' ? null : q.status, q.limit)
+      await dcaService.listOrders(req.user!.userId, q.status === 'all' ? null : q.status, q.limit ?? 100)
     );
   })
 );

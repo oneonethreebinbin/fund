@@ -10,13 +10,24 @@ export interface Db {
   query(text: string, values?: unknown[]): Promise<{ rowCount: number | null }>;
 }
 
-/** 净值按 (fund_code, nav_date) 幂等入库：仅当数据日期不倒退时更新，返回实际写入行数 */
+/** 批量 upsert 的每批行数：一次往返写 500 行，避免首次回填 1300 行 1300 次往返 */
+const NAV_UPSERT_BATCH = 500;
+const HOLDINGS_UPSERT_BATCH = 200;
+
+/**
+ * 净值按 (fund_code, nav_date) 幂等入库：仅当数据日期不倒退时更新，返回实际写入行数。
+ * 用多行 UNNEST 批量写；ON CONFLICT 的 WHERE 过滤掉的「更旧数据」不计入 rowCount，
+ * 与逐行插入时的口径一致。
+ */
 export async function saveNavRows(db: Db, code: string, result: NavFetchResult): Promise<number> {
   let updated = 0;
-  for (const p of result.nav) {
+  for (let i = 0; i < result.nav.length; i += NAV_UPSERT_BATCH) {
+    const chunk = result.nav.slice(i, i + NAV_UPSERT_BATCH);
     const res = await db.query(
       `INSERT INTO fund_nav (fund_code, nav_date, unit_nav, accum_nav, daily_return, source, source_updated_at, fetched_at, parser_version)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8)
+       SELECT $1::varchar, c.nav_date, c.unit_nav, c.accum_nav, c.daily_return, $2::varchar, $3::timestamptz, now(), $4::varchar
+       FROM UNNEST($5::date[], $6::numeric[], $7::numeric[], $8::numeric[])
+              AS c(nav_date, unit_nav, accum_nav, daily_return)
        ON CONFLICT (fund_code, nav_date) DO UPDATE
          SET unit_nav = EXCLUDED.unit_nav,
              accum_nav = COALESCE(EXCLUDED.accum_nav, fund_nav.accum_nav),
@@ -26,9 +37,18 @@ export async function saveNavRows(db: Db, code: string, result: NavFetchResult):
              fetched_at = now(),
              parser_version = EXCLUDED.parser_version
        WHERE fund_nav.source_updated_at IS NULL OR EXCLUDED.source_updated_at >= fund_nav.source_updated_at`,
-      [code, p.navDate, p.unitNav, p.accumNav, p.dailyReturn, result.source, result.sourceDate, result.parserVersion]
+      [
+        code,
+        result.source,
+        result.sourceDate,
+        result.parserVersion,
+        chunk.map((p) => p.navDate),
+        chunk.map((p) => p.unitNav),
+        chunk.map((p) => p.accumNav),
+        chunk.map((p) => p.dailyReturn),
+      ]
     );
-    if (res.rowCount) updated += 1;
+    if (res.rowCount) updated += res.rowCount;
   }
   return updated;
 }
@@ -36,17 +56,27 @@ export async function saveNavRows(db: Db, code: string, result: NavFetchResult):
 /** 重仓股按报告期保留快照，不覆盖旧季报，返回写入条数 */
 export async function saveHoldingsSnapshot(db: Db, snapshot: HoldingsSnapshot): Promise<number> {
   let saved = 0;
-  for (const h of snapshot.items) {
+  for (let i = 0; i < snapshot.items.length; i += HOLDINGS_UPSERT_BATCH) {
+    const chunk = snapshot.items.slice(i, i + HOLDINGS_UPSERT_BATCH);
     const res = await db.query(
       `INSERT INTO fund_stock_holdings (fund_code, stock_code, stock_name, industry, weight, report_date)
-       VALUES ($1, $2, $3, $4, $5, $6)
+       SELECT $1::varchar, c.stock_code, c.stock_name, c.industry, c.weight, $2::date
+       FROM UNNEST($3::text[], $4::text[], $5::text[], $6::numeric[])
+              AS c(stock_code, stock_name, industry, weight)
        ON CONFLICT (fund_code, report_date, stock_code) DO UPDATE
          SET stock_name = EXCLUDED.stock_name,
              industry = COALESCE(EXCLUDED.industry, fund_stock_holdings.industry),
              weight = EXCLUDED.weight`,
-      [snapshot.fundCode, h.stockCode, h.stockName, h.industry, h.weight, snapshot.reportDate]
+      [
+        snapshot.fundCode,
+        snapshot.reportDate,
+        chunk.map((h) => h.stockCode),
+        chunk.map((h) => h.stockName),
+        chunk.map((h) => h.industry),
+        chunk.map((h) => h.weight),
+      ]
     );
-    if (res.rowCount) saved += 1;
+    if (res.rowCount) saved += res.rowCount;
   }
   return saved;
 }

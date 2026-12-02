@@ -135,7 +135,12 @@ export const transactionsService = {
     const rows = await transactionsRepository.listAllByUser(userId);
     const head = ['交易日期', '基金代码', '基金名称', '类型', '份额', '金额', '手续费', '账户', '备注'];
     const typeLabel: Record<string, string> = { buy: '申购', sell: '赎回', cash_dividend: '现金分红', reinvest_dividend: '红利再投' };
-    const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    // 防 CSV 公式注入：以 = + - @ 或制表符开头的单元格会被 Excel 当公式执行，
+    // 前置一个单引号让它保持纯文本（Excel 显示时会自动隐藏这个引号）。
+    const esc = (v: string) => {
+      const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+      return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    };
     const lines = [head.join(',')];
     for (const r of rows) {
       lines.push([
