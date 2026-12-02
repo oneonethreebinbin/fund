@@ -5,9 +5,13 @@ import { pool } from './db/pool.js';
 import { marketHub } from './market/hub.js';
 import { deliverOutboxJob, startScheduler } from './jobs/scheduler.js';
 import { logger } from './lib/logger.js';
+import { isTradingCalendarStale } from './lib/tradingTime.js';
 
 async function main() {
   await runMigrations();
+  if (isTradingCalendarStale()) {
+    logger.warn('交易日历即将过期，请补充下一年度的法定节假日（tradingTime.ts 的 HOLIDAYS_BY_YEAR）');
+  }
   if (env.EMBED_WORKER) {
     // 单进程部署模式：与 worker.ts 一致，先补偿投递再启动调度器
     await deliverOutboxJob().catch((err) => logger.error({ err }, '启动补偿投递失败'));

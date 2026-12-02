@@ -1,31 +1,59 @@
 import { logger } from '../lib/logger.js';
 import { fetchIndexHistory, INDEX_CODES } from '../fetcher/eastmoney.js';
+import { diffIndexPoints } from '../lib/indexDiff.js';
 import { runJob } from './runJob.js';
 import type { PoolClient } from '../db/pool.js';
 
+/** 指数历史回填起点（与净值历史一致，约 6 年；kline 接口 lmt=3000 可容纳全量） */
+const INDEX_HISTORY_START = '2020-01-01';
+/** 批量 upsert 每批行数，避免单条 SQL 参数过多 */
+const UPSERT_BATCH = 500;
+
 /**
- * 大盘指数日线同步：逐指数拉取近 6 年收盘价，按 (index_code, trade_date) 幂等入库。
- * 单只指数失败不影响其他指数，失败清单写入任务结果。
+ * 大盘指数日线同步（最优解）：
+ * 每只指数拉取自 INDEX_HISTORY_START 起的完整日线，与库内已有数据做 diff，
+ * 只批量 upsert「缺失日期或收盘价发生变化」的行。
+ * 好处：每日只写差异（新增/修正），同时天然补齐历史空洞，无需单独的补洞任务；
+ * 幂等、自愈，且不依赖任何 watermark 或交易日历。
  */
-export async function fetchIndexJob(): Promise<{ updated: number; failed: string[] }> {
+export async function fetchIndexJob(): Promise<{ updated: number; skipped: number; failed: string[] }> {
   return runJob('fetch-index', async (client: PoolClient) => {
     let updated = 0;
+    let skipped = 0;
     const failed: string[] = [];
 
     for (const code of INDEX_CODES) {
       try {
-        const { points } = await fetchIndexHistory(code);
-        for (const p of points) {
-          const res = await client.query(
+        const { points } = await fetchIndexHistory(code, INDEX_HISTORY_START);
+
+        const existingRes = await client.query<{ d: string; c: string }>(
+          `SELECT trade_date::text AS d, close::text AS c FROM index_quotes WHERE index_code = $1`,
+          [code]
+        );
+        const existing = new Map(existingRes.rows.map((r) => [r.d, r.c]));
+        const toUpsert = diffIndexPoints(points, existing);
+        skipped += points.length - toUpsert.length;
+
+        for (let i = 0; i < toUpsert.length; i += UPSERT_BATCH) {
+          const chunk = toUpsert.slice(i, i + UPSERT_BATCH);
+          const values: unknown[] = [];
+          const rows: string[] = [];
+          chunk.forEach((p, idx) => {
+            const b = idx * 5;
+            rows.push(`($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5})`);
+            // close 按 NUMERIC(12,4) 口径取 4 位小数，与 diff 口径一致，避免每日无谓重写
+            values.push(p.indexCode, p.indexName, p.tradeDate, Number(p.close.toFixed(4)), p.changePct);
+          });
+          await client.query(
             `INSERT INTO index_quotes (index_code, index_name, trade_date, close, change_pct)
-             VALUES ($1, $2, $3, $4, $5)
+             VALUES ${rows.join(', ')}
              ON CONFLICT (index_code, trade_date) DO UPDATE
                SET index_name = EXCLUDED.index_name,
                    close = EXCLUDED.close,
                    change_pct = COALESCE(EXCLUDED.change_pct, index_quotes.change_pct)`,
-            [p.indexCode, p.indexName, p.tradeDate, p.close, p.changePct]
+            values
           );
-          if (res.rowCount) updated += 1;
+          updated += chunk.length;
         }
       } catch (err) {
         failed.push(code);
@@ -33,6 +61,6 @@ export async function fetchIndexJob(): Promise<{ updated: number; failed: string
       }
     }
 
-    return { result: { updated, failed }, watermark: { lastFetchAt: new Date().toISOString() } };
-  }).then((r) => r.result ?? { updated: 0, failed: [] });
+    return { result: { updated, skipped, failed }, watermark: { lastFetchAt: new Date().toISOString() } };
+  }).then((r) => r.result ?? { updated: 0, skipped: 0, failed: [] });
 }

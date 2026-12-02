@@ -207,7 +207,7 @@ async function seed() {
       { fundCode: '110022', type: 'buy', shares: 2000, amount: 8000, fee: 8, offsetDays: 420 },
       { fundCode: '110022', type: 'buy', shares: 1500, amount: 6600, fee: 6.6, offsetDays: 180 },
       { fundCode: '161725', type: 'buy', shares: 10000, amount: 11200, fee: 11.2, offsetDays: 380 },
-      { fundCode: '161725', type: 'cash_dividend', shares: 0.000001, amount: 320, fee: 0, offsetDays: 120 },
+      { fundCode: '161725', type: 'cash_dividend', shares: 0, amount: 320, fee: 0, offsetDays: 120 },
       { fundCode: '005827', type: 'buy', shares: 5000, amount: 7800, fee: 7.8, offsetDays: 300 },
       { fundCode: '005827', type: 'sell', shares: 1200, amount: 2050, fee: 2.05, offsetDays: 90 },
       { fundCode: '519674', type: 'buy', shares: 3000, amount: 9200, fee: 9.2, offsetDays: 260 },

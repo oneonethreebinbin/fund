@@ -7,7 +7,7 @@ const schema = z.object({
   TZ: z.string().default('Asia/Shanghai'),
   HOST: z.string().default('127.0.0.1'),
   JWT_SECRET: z.string().min(8).default('dev-only-secret-change-me'),
-  JWT_EXPIRES_IN: z.string().default('7d'),
+  JWT_EXPIRES_IN: z.string().default('24h'),
   DATABASE_URL: z.string().url().refine((v) => v.startsWith('postgres://') || v.startsWith('postgresql://'), 'DATABASE_URL 必须是 postgres 连接串'),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   // 单进程部署（Render 免费档等单服务场景）设为 true：API 进程内嵌定时调度器，不再单独跑 worker

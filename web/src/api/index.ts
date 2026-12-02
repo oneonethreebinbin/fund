@@ -55,7 +55,7 @@ export const api = {
   // 交易与持仓
   createTransaction: (body: {
     fundCode: string; type: string; shares: number; amount: number; fee: number;
-    tradeDate: string; settleDate?: string; accountId?: string; note?: string;
+    tradeDate: string; afterCutoff?: boolean; settleDate?: string; accountId?: string; note?: string;
   }) => request<{ id: number }>('/api/transactions', { method: 'POST', body }),
   transactions: (query: { fundCode?: string; accountId?: string; page?: number; pageSize?: number }) =>
     request<{ total: number; items: TransactionDTO[] }>('/api/transactions', { query }),
@@ -87,6 +87,9 @@ export const api = {
   dashboard: () => request<DashboardDTO>('/api/dashboard'),
   analysisOverview: () => request<PortfolioAnalyticsDTO>('/api/analysis/overview'),
 
+  // 行情（SSE 短时效 ticket）
+  streamTicket: () => request<{ ticket: string }>('/api/market/stream-ticket', { method: 'POST' }),
+
   // 定投计划
   dcaPlans: () => request<DcaPlanDTO[]>('/api/dca/plans'),
   createDcaPlan: (body: {
@@ -100,7 +103,7 @@ export const api = {
   generateDca: () => request<DcaGenerateResultDTO>('/api/dca/generate', { method: 'POST' }),
   dcaOrders: (query: { status?: 'pending' | 'confirmed' | 'skipped' | 'all'; limit?: number }) =>
     request<DcaOrderDTO[]>('/api/dca/orders', { query }),
-  confirmDcaOrder: (id: number, body: { shares: number; fee?: number; tradeDate?: string; note?: string }) =>
+  confirmDcaOrder: (id: number, body: { shares: number; fee?: number; tradeDate?: string; afterCutoff?: boolean; note?: string }) =>
     request<{ ok: boolean; transactionId: number }>(`/api/dca/orders/${id}/confirm`, { method: 'POST', body }),
   skipDcaOrder: (id: number) => request<{ ok: boolean }>(`/api/dca/orders/${id}/skip`, { method: 'POST' }),
 

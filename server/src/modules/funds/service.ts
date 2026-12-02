@@ -71,12 +71,22 @@ export const fundsService = {
     const profile = await fetchFundProfile(code);
     if (!profile) throw new NotFoundError(`基金 ${code}`);
 
+    const type = mapFundType(profile.typeText);
     const inserted = await pool.query(
       `INSERT INTO funds (code, name, type, manager, company) VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (code) DO NOTHING`,
-      [code, profile.name, mapFundType(profile.typeText), profile.manager, profile.company]
+      [code, profile.name, type, profile.manager, profile.company]
     );
     if (!inserted.rowCount) throw new ConflictError(`基金 ${code} 刚刚被添加，请刷新列表`);
+
+    // 默认基准：权益/混合/指数基金用沪深300作为超额收益对比基准（后续可按跟踪指数细化）
+    if (type === 'equity' || type === 'hybrid' || type === 'index') {
+      await pool.query(
+        `INSERT INTO fund_benchmarks (fund_code, index_code, effective_from) VALUES ($1, '000300', CURRENT_DATE)
+         ON CONFLICT (fund_code, index_code, effective_from) DO NOTHING`,
+        [code]
+      );
+    }
 
     let navCount = 0;
     let navFrom: string | null = null;

@@ -9,9 +9,10 @@ const INDEX_SERIES_POINTS = 60;
 export const dashboardService = {
   /** 仪表盘聚合：组合汇总 + 大盘指数（快照 + 60 日序列）+ 行业分布 + 最近信号 + 数据新鲜度 */
   async getDashboard(userId: number): Promise<DashboardDTO> {
-    const [summary, industry, events, portfolioSeries] = await Promise.all([
-      holdingsService.getSummary(userId),
-      holdingsService.getConcentration(userId),
+    // 先算一次组合汇总，集中度透视复用其结果，避免重复加载流水/净值
+    const summary = await holdingsService.getSummary(userId);
+    const [industry, events, portfolioSeries] = await Promise.all([
+      holdingsService.getConcentration(userId, null, summary),
       alertsService.listEvents(userId, null, 10),
       holdingsService.getPortfolioSeries(userId),
     ]);

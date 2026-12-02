@@ -1,4 +1,5 @@
 import { pool } from '../db/pool.js';
+import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { runJob } from './runJob.js';
 import { computeAlertMetric } from '../lib/alertMetrics.js';
@@ -66,7 +67,7 @@ export async function checkAlertJob(): Promise<{ checked: number; triggered: num
           if (ev.rows.length) {
             await client.query(
               `INSERT INTO notification_outbox (event_id, channel) VALUES ($1, $2) ON CONFLICT (event_id, channel) DO NOTHING`,
-              [ev.rows[0]!.id, process.env.WECOM_WEBHOOK_URL ? 'wecom' : 'in-app']
+              [ev.rows[0]!.id, env.WECOM_WEBHOOK_URL ? 'wecom' : 'in-app']
             );
             triggered += 1;
           }

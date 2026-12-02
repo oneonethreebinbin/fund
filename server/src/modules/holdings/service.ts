@@ -1,63 +1,10 @@
 import { transactionsRepository } from '../transactions/repository.js';
 import { holdingsRepository } from './repository.js';
 import { pool } from '../../db/pool.js';
-import type { ConcentrationDTO, ContributionItemDTO, HoldingsSummaryDTO, IndustryWeightDTO, MonthlyReturnDTO, PeriodReturnDTO, PortfolioPointDTO, PortfolioSeriesDTO, PositionItemDTO, TopStockDTO, YearlyReturnDTO } from '../../contracts/index.js';
+import { buildLedgers, summarizeLedgers } from '../../lib/ledger.js';
+import type { ConcentrationDTO, ContributionItemDTO, HoldingsSummaryDTO, IndustryWeightDTO, MonthlyReturnDTO, PeriodReturnDTO, PortfolioPointDTO, PortfolioSeriesDTO, TopStockDTO, YearlyReturnDTO } from '../../contracts/index.js';
 
 export const SUMMARY_CALCULATION_VERSION = 'ledger-v1';
-
-interface FundLedger {
-  shares: number;
-  costBasis: number;
-  realized: number;
-}
-
-/**
- * 由交易流水重建每只基金的份额与成本（移动加权平均法）。
- * buy: 份额与成本增加；sell: 按卖出时平均成本结转已实现收益；
- * cash_dividend: 计入已实现收益；reinvest_dividend: 份额增加、成本不变。
- */
-export function buildLedgers(rows: { fund_code: string; type: string; shares: string; amount: string; fee: string }[]): Map<string, FundLedger> {
-  const ledgers = new Map<string, FundLedger>();
-  for (const r of rows) {
-    let l = ledgers.get(r.fund_code);
-    if (!l) {
-      l = { shares: 0, costBasis: 0, realized: 0 };
-      ledgers.set(r.fund_code, l);
-    }
-    const shares = Number(r.shares);
-    const amount = Number(r.amount);
-    const fee = Number(r.fee);
-    switch (r.type) {
-      case 'buy': {
-        l.shares += shares;
-        l.costBasis += amount + fee;
-        break;
-      }
-      case 'sell': {
-        if (l.shares <= 0) break;
-        const sold = Math.min(shares, l.shares);
-        const avgCost = l.costBasis / l.shares;
-        l.costBasis -= avgCost * sold;
-        l.shares -= sold;
-        l.realized += amount - fee - avgCost * sold;
-        break;
-      }
-      case 'cash_dividend': {
-        l.realized += amount;
-        break;
-      }
-      case 'reinvest_dividend': {
-        l.shares += shares;
-        break;
-      }
-    }
-    if (l.shares < 1e-6) {
-      l.shares = 0;
-      l.costBasis = 0;
-    }
-  }
-  return ledgers;
-}
 
 export const holdingsService = {
   /** 组合收益汇总：份额与成本由流水投影，市值以最新已验证净值计算；可按账户筛选 */
@@ -69,52 +16,14 @@ export const holdingsService = {
     ]);
     const txRows = accountId ? allTxRows.filter((r) => r.account_id === accountId) : allTxRows;
     const ledgers = buildLedgers(txRows);
-
-    const positions: PositionItemDTO[] = [];
-    let totalCost = 0;
-    let totalValue = 0;
-    let dayProfitTotal = 0;
-
-    for (const [fundCode, ledger] of ledgers) {
-      if (ledger.shares <= 0) continue;
-      const info = fundMap.get(fundCode);
-      const nav = navMap.get(fundCode);
-      const latestNav = nav ? Number(nav.unit_nav) : null;
-      const marketValue = latestNav !== null ? ledger.shares * latestNav : null;
-      const dailyReturnPct = nav?.daily_return ?? null;
-      const dayProfit = marketValue !== null && dailyReturnPct !== null ? (marketValue * Number(dailyReturnPct)) / 100 : null;
-      const totalReturn = marketValue !== null ? marketValue - ledger.costBasis + ledger.realized : null;
-      const totalReturnPct = totalReturn !== null && ledger.costBasis > 0 ? (totalReturn / ledger.costBasis) * 100 : null;
-
-      totalCost += ledger.costBasis;
-      if (marketValue !== null) totalValue += marketValue;
-      if (dayProfit !== null) dayProfitTotal += dayProfit;
-
-      positions.push({
-        fundCode,
-        fundName: info?.name ?? fundCode,
-        fundType: info?.type ?? 'other',
-        shares: ledger.shares.toFixed(2),
-        costBasis: ledger.costBasis.toFixed(2),
-        latestNav: latestNav !== null ? latestNav.toFixed(4) : null,
-        navDate: nav ? nav.nav_date.toISOString().slice(0, 10) : null,
-        marketValue: marketValue !== null ? marketValue.toFixed(2) : null,
-        totalReturn: totalReturn !== null ? totalReturn.toFixed(2) : null,
-        totalReturnPct: totalReturnPct !== null ? totalReturnPct.toFixed(2) : null,
-        dailyReturnPct,
-        dayProfit: dayProfit !== null ? dayProfit.toFixed(2) : null,
-      });
-    }
-    positions.sort((a, b) => Number(b.marketValue ?? 0) - Number(a.marketValue ?? 0));
-
-    const totalReturn = totalValue - totalCost;
+    const { positions, totalCost, totalValue, dayProfit, totalReturn, totalReturnPct } = summarizeLedgers(ledgers, navMap, fundMap);
     return {
       asOfDate: positions[0]?.navDate ?? null,
-      totalCost: totalCost.toFixed(2),
-      totalValue: totalValue.toFixed(2),
-      totalReturn: totalReturn.toFixed(2),
-      totalReturnPct: totalCost > 0 ? ((totalReturn / totalCost) * 100).toFixed(2) : '0.00',
-      dayProfit: dayProfitTotal.toFixed(2),
+      totalCost,
+      totalValue,
+      totalReturn,
+      totalReturnPct,
+      dayProfit,
       positions,
     };
   },
@@ -335,9 +244,9 @@ export const holdingsService = {
     return { points, periodReturns, benchmarkIndexCode: '000300', contribution, monthlyReturns, yearlyReturns, drawdown };
   },
 
-  /** 集中度透视：穿透持仓基金重仓股 → 行业分布与个股集中度 */
-  async getConcentration(userId: number, accountId: string | null = null): Promise<ConcentrationDTO> {
-    const summary = await this.getSummary(userId, accountId);
+  /** 集中度透视：穿透持仓基金重仓股 → 行业分布与个股集中度；可复用已算好的 summary 避免重复计算 */
+  async getConcentration(userId: number, accountId: string | null = null, precomputed?: HoldingsSummaryDTO): Promise<ConcentrationDTO> {
+    const summary = precomputed ?? (await this.getSummary(userId, accountId));
     const stockHoldings = await holdingsRepository.getLatestHoldingsAll();
     const byFund = new Map<string, typeof stockHoldings>();
     for (const h of stockHoldings) {

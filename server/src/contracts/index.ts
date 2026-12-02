@@ -334,6 +334,7 @@ export interface SyncStatusDTO {
   lastRuns: { jobName: string; status: string; startedAt: string; finishedAt: string | null; error: string | null }[];
   fundNavAsOf: string | null;
   fundCount: number;
+  tradingCalendar: { coveredYears: string[]; stale: boolean };
 }
 
 export interface PublicUserDTO {

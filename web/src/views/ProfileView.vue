@@ -2,10 +2,12 @@
 import { reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import type { FormInstance, FormRules } from 'element-plus';
+import { useRouter } from 'vue-router';
 import { api } from '@/api';
 import { useAuthStore } from '@/stores/auth';
 
 const auth = useAuthStore();
+const router = useRouter();
 const displayName = ref(auth.user?.displayName ?? '');
 const savingProfile = ref(false);
 
@@ -49,10 +51,10 @@ async function savePassword() {
   savingPwd.value = true;
   try {
     await api.changePassword({ oldPassword: pwdForm.oldPassword, newPassword: pwdForm.newPassword });
-    ElMessage.success('密码已修改，下次登录请使用新密码');
-    pwdForm.oldPassword = '';
-    pwdForm.newPassword = '';
-    pwdForm.confirm = '';
+    ElMessage.success('密码已修改，请重新登录');
+    // 改密码会令旧 token 立即失效，退出并跳转登录
+    auth.logout();
+    router.push({ name: 'login' });
   } finally {
     savingPwd.value = false;
   }

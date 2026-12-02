@@ -77,10 +77,10 @@ export function computeAlertMetric(rows: NavRowForMetric[], metric: AlertMetric)
     return ma20 > 0 ? (ma5 / ma20 - 1) * 100 : null;
   }
 
-  // drawdown：沿序列追踪历史最高点，取最大回撤百分比
+  // drawdown：按 nav_date 升序追踪历史最高点，取最大回撤百分比（入参为倒序，需反转为时间顺序）
   let peak = 0;
   let dd = 0;
-  for (const row of rows) {
+  for (const row of [...rows].reverse()) {
     const v = Number(row.unit_nav);
     if (v > peak) peak = v;
     const cur = (peak - v) / peak;

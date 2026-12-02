@@ -37,7 +37,7 @@ export const authService = {
     if (existing) throw new ConflictError('用户名已被注册，请换一个');
     const hash = await bcrypt.hash(input.password, 10);
     const row = await authRepository.create(input.username, hash, input.displayName ?? input.username);
-    return { token: signToken({ userId: row.id, username: row.username }), user: toPublicUser(row) };
+    return { token: signToken({ userId: row.id, username: row.username, ver: row.token_version }), user: toPublicUser(row) };
   },
 
   async login(input: z.infer<typeof loginSchema>) {
@@ -45,7 +45,7 @@ export const authService = {
     if (!row) throw new UnauthorizedError('用户名或密码错误');
     const ok = await bcrypt.compare(input.password, row.password_hash);
     if (!ok) throw new UnauthorizedError('用户名或密码错误');
-    return { token: signToken({ userId: row.id, username: row.username }), user: toPublicUser(row) };
+    return { token: signToken({ userId: row.id, username: row.username, ver: row.token_version }), user: toPublicUser(row) };
   },
 
   async me(userId: number) {

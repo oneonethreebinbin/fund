@@ -6,6 +6,7 @@ import { Plus, Refresh } from '@element-plus/icons-vue';
 import { api } from '@/api';
 import type { DcaOrderDTO, DcaPlanDTO, FundDTO } from '@/api/types';
 import { fmtMoney, fmtDate } from '@/utils/format';
+import { nextTradingDate } from '@/utils/tradingTime';
 import DataCards from '@/components/DataCards.vue';
 import { useIsMobile } from '@/composables/useIsMobile';
 
@@ -157,14 +158,20 @@ async function generateDue() {
 const confirmVisible = ref(false);
 const confirming = ref(false);
 const current = ref<DcaOrderDTO | null>(null);
-const confirmForm = reactive({ shares: undefined as number | undefined, fee: 0, tradeDate: '' });
+const confirmForm = reactive({ shares: undefined as number | undefined, fee: 0, tradeDate: '', afterCutoff: false });
 const latestNav = ref<number | null>(null);
+
+/** 净值确认日：15:00 后提交顺延到下一交易日，其余按交易日期当天 */
+const confirmDate = computed(() =>
+  confirmForm.tradeDate ? (confirmForm.afterCutoff ? nextTradingDate(confirmForm.tradeDate) : confirmForm.tradeDate) : ''
+);
 
 async function openConfirm(order: DcaOrderDTO) {
   current.value = order;
   confirmForm.shares = undefined;
   confirmForm.fee = 0;
   confirmForm.tradeDate = order.dueDate;
+  confirmForm.afterCutoff = false;
   latestNav.value = null;
   confirmVisible.value = true;
   try {
@@ -194,6 +201,7 @@ async function submitConfirm() {
       shares: confirmForm.shares,
       fee: confirmForm.fee || 0,
       tradeDate: confirmForm.tradeDate,
+      afterCutoff: confirmForm.afterCutoff || undefined,
     });
     ElMessage.success('已写入申购流水，可在「持仓与流水」查看');
     confirmVisible.value = false;
@@ -501,7 +509,13 @@ onMounted(load);
           <span class="unit">元</span>
         </el-form-item>
         <el-form-item label="交易日期" required>
-          <el-date-picker v-model="confirmForm.tradeDate" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width: 160px" />
+          <div class="confirm-date-box">
+            <el-date-picker v-model="confirmForm.tradeDate" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width: 160px" />
+            <el-checkbox v-model="confirmForm.afterCutoff">15:00 后提交</el-checkbox>
+            <p class="confirm-date-hint">
+              {{ confirmForm.afterCutoff ? `将按下一交易日 ${confirmDate} 的净值确认` : `按 ${confirmDate} 当日净值确认` }}
+            </p>
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -514,6 +528,9 @@ onMounted(load);
 
 <style scoped>
 .head-actions { display: flex; gap: 10px; }
+
+.confirm-date-box { display: flex; flex-direction: column; gap: 2px; }
+.confirm-date-hint { margin: 0; font-size: 12px; color: var(--ink-dim); line-height: 1.5; }
 
 .strip {
   display: grid;

@@ -1,11 +1,12 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { getToken, apiUrl } from '@/api/http';
+import { api } from '@/api';
 import type { MarketSnapshotDTO } from '@/api/types';
 
 /**
- * 行情 SSE 订阅：与后端保持一条长连接，交易时段每 3 秒收到一帧指数 + 盘中估算。
- * 断线后 5 秒重连；连续失败 MAX_RETRY 次后停止（通常是 token 过期），需刷新页面重建；
- * 组件卸载时关闭连接。
+ * 行情 SSE 订阅：先经正常鉴权取一个 60s 短时效 ticket，再用它建立 EventSource，
+ * 避免把长期 JWT 拼进 URL（EventSource 无法自定义 Header）。
+ * 断线后 5 秒重连；连续失败 MAX_RETRY 次后停止（通常是 token 过期），需刷新页面重建。
  */
 const MAX_RETRY = 5;
 
@@ -21,15 +22,28 @@ export function useMarketStream() {
   function scheduleRetry() {
     if (stopped) return;
     if (retryTimer) window.clearTimeout(retryTimer);
-    retryTimer = window.setTimeout(connect, 5000);
+    retryTimer = window.setTimeout(() => void connect(), 5000);
   }
 
-  function connect() {
+  async function connect() {
     if (stopped) return;
-    const token = getToken();
-    if (!token) return;
+    if (!getToken()) return;
     source?.close();
-    source = new EventSource(apiUrl(`/api/market/stream?token=${encodeURIComponent(token)}`));
+    source = null;
+
+    // 先取短时效 ticket（此处走 Authorization 头，正常鉴权）
+    let ticket: string;
+    try {
+      const res = await api.streamTicket();
+      ticket = res.ticket;
+    } catch {
+      failStreak += 1;
+      if (failStreak < MAX_RETRY) scheduleRetry();
+      return;
+    }
+    if (stopped) return;
+
+    source = new EventSource(apiUrl(`/api/market/stream?ticket=${encodeURIComponent(ticket)}`));
     source.onopen = () => {
       connected.value = true;
       failStreak = 0;
@@ -52,7 +66,7 @@ export function useMarketStream() {
     };
   }
 
-  onMounted(connect);
+  onMounted(() => void connect());
 
   onBeforeUnmount(() => {
     stopped = true;

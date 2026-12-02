@@ -5,6 +5,7 @@ export interface UserRow {
   username: string;
   password_hash: string;
   display_name: string | null;
+  token_version: number;
   created_at: Date;
 }
 
@@ -28,7 +29,8 @@ export const authRepository = {
   },
 
   async updatePassword(id: number, passwordHash: string): Promise<void> {
-    await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [passwordHash, id]);
+    // 改密码同时 +1 token_version，使所有旧 JWT 立即失效
+    await pool.query('UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2', [passwordHash, id]);
   },
 
   async updateProfile(id: number, displayName: string): Promise<void> {

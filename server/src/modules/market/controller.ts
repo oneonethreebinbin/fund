@@ -1,17 +1,25 @@
 import { Router } from 'express';
-import { verifyToken } from '../../middleware/auth.js';
+import { requireAuth, signSseTicket, verifyToken } from '../../middleware/auth.js';
 import { marketHub } from '../../market/hub.js';
 
 export const marketRouter = Router();
 
 /**
+ * 签发 SSE 专用短时效 ticket：EventSource 不能自定义 Header、只能走 URL，
+ * 故用 60s 有效、scope='sse' 的 ticket 替代长期 JWT，避免长期 token 泄露进日志/历史。
+ */
+marketRouter.post('/stream-ticket', requireAuth, (req, res) => {
+  res.json({ ticket: signSseTicket({ userId: req.user!.userId, username: req.user!.username, ver: req.user!.ver }) });
+});
+
+/**
  * 实时行情 SSE：浏览器只需保持一条连接，服务端每 3 秒推送指数与盘中估算。
- * EventSource 不能自定义 Header，因此 token 通过查询参数传入（仍走 JWT 校验）。
+ * 仅接受 scope='sse' 的短时效 ticket。
  */
 marketRouter.get('/stream', (req, res) => {
-  const token = typeof req.query.token === 'string' ? req.query.token : '';
-  const payload = verifyToken(token);
-  if (!payload) {
+  const ticket = typeof req.query.ticket === 'string' ? req.query.ticket : '';
+  const payload = verifyToken(ticket);
+  if (!payload || payload.scope !== 'sse') {
     res.status(401).json({ error: { code: 'UNAUTHORIZED', message: '登录状态无效或已过期，请重新登录' } });
     return;
   }

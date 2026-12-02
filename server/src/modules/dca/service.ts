@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { NotFoundError, ValidationError } from '../../lib/errors.js';
 import { pool } from '../../db/pool.js';
 import { dcaRepository } from './repository.js';
+import { isValidIsoDate } from '../../lib/tradingTime.js';
 import type { DcaPlanRow, DcaOrderRow } from './repository.js';
 import type { DcaOrderDTO, DcaOrderStatus, DcaPlanDTO } from '../../contracts/index.js';
 
@@ -15,8 +16,8 @@ export const createPlanSchema = z
     dayOfWeek: z.number().int().min(1).max(7).optional(),
     dayOfMonth: z.number().int().min(1).max(28).optional(),
     accountId: z.string().trim().min(1).max(32).optional(),
-    startDate: z.string().regex(DATE_RE, '开始日期格式 YYYY-MM-DD'),
-    endDate: z.string().regex(DATE_RE, '结束日期格式 YYYY-MM-DD').optional(),
+    startDate: z.string().regex(DATE_RE, '开始日期格式 YYYY-MM-DD').refine(isValidIsoDate, '开始日期不是有效日期'),
+    endDate: z.string().regex(DATE_RE, '结束日期格式 YYYY-MM-DD').refine(isValidIsoDate, '结束日期不是有效日期').optional(),
     note: z.string().max(64).optional(),
   })
   .refine((v) => (v.frequency === 'weekly' ? !!v.dayOfWeek : !!v.dayOfMonth), {
@@ -27,7 +28,9 @@ export const createPlanSchema = z
 export const confirmOrderSchema = z.object({
   shares: z.number().positive('确认份额必须大于 0'),
   fee: z.number().nonnegative('手续费不能为负').default(0),
-  tradeDate: z.string().regex(DATE_RE, '交易日期格式 YYYY-MM-DD').optional(),
+  tradeDate: z.string().regex(DATE_RE, '交易日期格式 YYYY-MM-DD').refine(isValidIsoDate, '交易日期不是有效日期').optional(),
+  /** 15:00 后提交：按下一交易日净值确认，交易日期自动顺延 */
+  afterCutoff: z.boolean().default(false),
   note: z.string().max(128).optional(),
 });
 
@@ -238,6 +241,7 @@ export const dcaService = {
       shares: input.shares,
       fee: input.fee,
       tradeDate: input.tradeDate ?? null,
+      afterCutoff: input.afterCutoff,
       note: input.note ?? null,
     });
   },

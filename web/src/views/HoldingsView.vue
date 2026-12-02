@@ -6,6 +6,7 @@ import { Plus, Upload, Download } from '@element-plus/icons-vue';
 import { api } from '@/api';
 import type { ConcentrationDTO, FundDTO, FundProfileDTO, HoldingsSummaryDTO, PortfolioAnalyticsDTO, TransactionDTO } from '@/api/types';
 import { fmtMoney, fmtPct, fmtDate, toneClass, TX_TYPE_LABEL, FUND_TYPE_LABEL } from '@/utils/format';
+import { nextTradingDate } from '@/utils/tradingTime';
 import DataCards from '@/components/DataCards.vue';
 import { useIsMobile } from '@/composables/useIsMobile';
 
@@ -43,11 +44,17 @@ const form = reactive({
   amount: undefined as number | undefined,
   fee: 0,
   tradeDate: new Date().toISOString().slice(0, 10),
+  afterCutoff: false,
   accountId: 'default',
   note: '',
 });
 
 const typeLabel = computed(() => TX_TYPE_LABEL[form.type] ?? '交易');
+
+/** 净值确认日：15:00 后提交顺延到下一交易日，其余按交易日期当天 */
+const confirmDate = computed(() =>
+  form.tradeDate ? (form.afterCutoff ? nextTradingDate(form.tradeDate) : form.tradeDate) : ''
+);
 
 /* ---------- 添加基金（拉取天天基金档案并回填净值） ---------- */
 const addVisible = ref(false);
@@ -157,6 +164,7 @@ function openDialog() {
   form.amount = undefined;
   form.fee = 0;
   form.tradeDate = new Date().toISOString().slice(0, 10);
+  form.afterCutoff = false;
   form.accountId = currentAccount.value === '__all__' ? 'default' : currentAccount.value;
   form.note = '';
   dialogVisible.value = true;
@@ -164,12 +172,13 @@ function openDialog() {
 
 async function submitTx() {
   if (!form.fundCode) return ElMessage.warning('请选择基金');
-  if (!form.shares || form.shares <= 0) return ElMessage.warning('请输入份额（须大于 0）');
-  if (form.amount === undefined || form.amount < 0) return ElMessage.warning('请输入金额');
+  if (form.type !== 'cash_dividend' && (!form.shares || form.shares <= 0)) return ElMessage.warning('请输入份额（须大于 0）');
+  if (form.type === 'cash_dividend' && (!form.amount || form.amount <= 0)) return ElMessage.warning('请输入分红金额（须大于 0）');
+  if (form.type !== 'reinvest_dividend' && (form.amount === undefined || form.amount < 0)) return ElMessage.warning('请输入金额');
   if (!form.tradeDate) return ElMessage.warning('请选择交易日期');
   if (form.type === 'sell') {
     const pos = summary.value?.positions.find((p) => p.fundCode === form.fundCode);
-    if (pos && form.shares > Number(pos.shares)) {
+    if (pos && form.shares! > Number(pos.shares)) {
       return ElMessage.warning(`赎回份额超过当前持仓（${pos.shares}），请核对`);
     }
   }
@@ -178,10 +187,11 @@ async function submitTx() {
     await api.createTransaction({
       fundCode: form.fundCode,
       type: form.type,
-      shares: form.shares,
-      amount: form.amount,
+      shares: form.shares ?? 0,
+      amount: form.amount ?? 0,
       fee: form.fee || 0,
       tradeDate: form.tradeDate,
+      afterCutoff: form.afterCutoff || undefined,
       accountId: form.accountId.trim() || 'default',
       note: form.note || undefined,
     });
@@ -728,17 +738,23 @@ onMounted(async () => {
             <el-radio-button value="reinvest_dividend">红利再投</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item :label="form.type === 'reinvest_dividend' ? '新增份额' : '份额'" required>
+        <el-form-item v-if="form.type !== 'cash_dividend'" :label="form.type === 'reinvest_dividend' ? '新增份额' : '份额'" required>
           <el-input-number v-model="form.shares" :min="0.01" :precision="2" :controls="false" placeholder="如 1000.00" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="金额" :required="form.type !== 'reinvest_dividend'">
+        <el-form-item v-if="form.type !== 'reinvest_dividend'" label="金额" required>
           <el-input-number v-model="form.amount" :min="0" :precision="2" :controls="false" placeholder="发生金额" style="width: 100%" />
         </el-form-item>
         <el-form-item label="手续费">
           <el-input-number v-model="form.fee" :min="0" :precision="2" :controls="false" style="width: 100%" />
         </el-form-item>
         <el-form-item label="交易日期" required>
-          <el-date-picker v-model="form.tradeDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+          <div class="trade-date-box">
+            <el-date-picker v-model="form.tradeDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+            <el-checkbox v-model="form.afterCutoff">15:00 后提交</el-checkbox>
+            <p v-if="form.tradeDate" class="trade-date-hint">
+              {{ form.afterCutoff ? `将按下一交易日 ${confirmDate} 的净值确认` : `按 ${confirmDate} 当日净值确认` }}
+            </p>
+          </div>
         </el-form-item>
         <el-form-item label="账户">
           <el-select
@@ -821,6 +837,10 @@ onMounted(async () => {
 .import-result { margin-top: 12px; font-size: 13px; }
 .import-result p { margin: 0; }
 .fail-list { margin: 8px 0 0; padding-left: 18px; color: var(--ink-dim); font-size: 12px; line-height: 1.7; }
+
+/* 交易日期与 15:00 截止 */
+.trade-date-box { display: flex; flex-direction: column; gap: 2px; width: 100%; }
+.trade-date-hint { margin: 0; font-size: 12px; color: var(--ink-dim); line-height: 1.5; }
 
 /* 添加基金 */
 .head-btns { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

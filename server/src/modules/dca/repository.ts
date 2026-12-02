@@ -1,5 +1,6 @@
 import { pool } from '../../db/pool.js';
 import { NotFoundError, ValidationError } from '../../lib/errors.js';
+import { nextTradingDate } from '../../lib/tradingTime.js';
 import type { DcaOrderStatus, DcaFrequency } from '../../contracts/index.js';
 
 export interface DcaPlanRow {
@@ -49,6 +50,15 @@ export interface DcaPeriod {
   periodKey: string;
   dueDate: string;
   amount: number;
+}
+
+/** 解析确认流水的交易日期：未手填时兜底为应扣日；勾选 15:00 后提交则顺延到下一个交易日 */
+function resolveConfirmTradeDate(
+  input: { tradeDate: string | null; afterCutoff: boolean },
+  dueDate: Date
+): string {
+  const base = input.tradeDate ?? new Date(dueDate).toISOString().slice(0, 10);
+  return input.afterCutoff ? nextTradingDate(base) : base;
 }
 
 export const dcaRepository = {
@@ -192,7 +202,7 @@ export const dcaRepository = {
   async confirmOrder(
     userId: number,
     orderId: number,
-    input: { shares: number; fee: number; tradeDate: string | null; note: string | null }
+    input: { shares: number; fee: number; tradeDate: string | null; afterCutoff: boolean; note: string | null }
   ): Promise<{ transactionId: number }> {
     const client = await pool.connect();
     try {
@@ -225,7 +235,8 @@ export const dcaRepository = {
           input.shares,
           order.amount,
           input.fee,
-          input.tradeDate ?? new Date(order.due_date).toISOString().slice(0, 10),
+          // 15:00 后提交：按下一交易日净值确认，交易日期自动顺延（含未手填时的应扣日兜底）
+          resolveConfirmTradeDate(input, order.due_date),
           order.account_id,
           input.note ?? `定投 ${order.period_key}`,
         ]

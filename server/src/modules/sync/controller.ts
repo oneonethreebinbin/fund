@@ -10,6 +10,7 @@ import { fetchNavJob } from '../../jobs/fetchNavJob.js';
 import { fetchIndexJob } from '../../jobs/fetchIndexJob.js';
 import { fetchIntradayJob } from '../../jobs/fetchIntradayJob.js';
 import { pool } from '../../db/pool.js';
+import { tradingCalendarCoverage, isTradingCalendarStale } from '../../lib/tradingTime.js';
 import type { SyncStatusDTO } from '../../contracts/index.js';
 
 export const syncRouter = Router();
@@ -21,7 +22,8 @@ syncRouter.post(
   validate({ body: z.object({ target: z.enum(['nav', 'index', 'intraday', 'alerts', 'all']).default('all') }).optional() }),
   asyncHandler(async (req, res) => {
     const target = req.body?.target ?? 'all';
-    const run = await runJob(`manual-${target}-${Date.now()}`, async () => {
+    // 稳定 job_name：同名手动触发由 advisory lock 串行化，避免重复并发执行并堆积 job_runs 脏行
+    const run = await runJob(`manual-${target}`, async () => {
       if (target === 'nav' || target === 'all') await fetchNavJob();
       if (target === 'index' || target === 'all') await fetchIndexJob();
       if (target === 'intraday' || target === 'all') await fetchIntradayJob();
@@ -47,6 +49,7 @@ syncRouter.get(
     const fundCount = await pool.query<{ count: string }>(
       'SELECT COUNT(*)::text AS count FROM funds WHERE archived_at IS NULL'
     );
+    const coverage = tradingCalendarCoverage();
     const dto: SyncStatusDTO = {
       lastRuns: runs.rows.map((r) => ({
         jobName: r.job_name,
@@ -57,6 +60,7 @@ syncRouter.get(
       })),
       fundNavAsOf: navAsOf.rows[0]?.as_of ?? null,
       fundCount: Number(fundCount.rows[0]?.count ?? 0),
+      tradingCalendar: { coveredYears: coverage.years, stale: isTradingCalendarStale() },
     };
     res.json(dto);
   })
