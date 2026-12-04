@@ -9,6 +9,8 @@ services:
     dockerContext: ./server
     plan: free
     healthCheckPath: /health
+    # push 到 main 自动部署；若控制台里仍不触发，需在 Settings → Build & Deploy 里检查该开关与 GitHub 连接
+    autoDeploy: true
     envVars:
       - key: EMBED_WORKER
         value: "true" # 单进程模式：API 进程内嵌定时调度器
