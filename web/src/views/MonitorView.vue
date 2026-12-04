@@ -7,6 +7,7 @@ import type { AlertDTO, DashboardDTO, HotFundListDTO, PortfolioAnalyticsDTO, Por
 import { FUND_TYPE_LABEL, fmtAmountYi, fmtDate, fmtMoney, fmtNum, fmtPct, toneClass, volumeLevel } from '@/utils/format';
 import { useMarketStream } from '@/composables/useMarketStream';
 import SignalLamp from '@/components/SignalLamp.vue';
+import MetricTip from '@/components/MetricTip.vue';
 import EChart from '@/components/EChart.vue';
 import { AXIS_TEXT, SPLIT_LINE, TOOLTIP, areaFill, softLine } from '@/components/chartStyles';
 
@@ -305,19 +306,24 @@ const posRows = computed(() => {
               <li v-for="ix in indices" :key="ix.indexCode">
                 <span class="ix-name">
                   {{ ix.indexName }}
-                  <span class="num ix-amount">额 {{ fmtAmountYi(ix.amount) }}</span>
-                  <span v-if="ix.turnoverRate" class="num ix-amount">换手 {{ fmtNum(ix.turnoverRate, 2) }}%</span>
-                  <span v-if="ix.amplitude" class="num ix-amount">振幅 {{ fmtNum(ix.amplitude, 2) }}%</span>
+                  <MetricTip v-if="ix.amount" metric="amount">
+                    <span class="num ix-amount"><span class="tip-term">额</span> {{ fmtAmountYi(ix.amount) }}</span>
+                  </MetricTip>
+                  <MetricTip v-if="ix.turnoverRate" metric="turnover">
+                    <span class="num ix-amount"><span class="tip-term">换手</span> {{ fmtNum(ix.turnoverRate, 2) }}%</span>
+                  </MetricTip>
+                  <MetricTip v-if="ix.amplitude" metric="amplitude">
+                    <span class="num ix-amount"><span class="tip-term">振幅</span> {{ fmtNum(ix.amplitude, 2) }}%</span>
+                  </MetricTip>
                 </span>
                 <strong class="ix-close num">{{ fmtMoney(ix.close) }}</strong>
                 <span class="ix-pct num" :class="toneClass(ix.changePct)">
                   {{ fmtPct(ix.changePct) }}
-                  <em
-                    v-if="volumeLevel(ix.volumeRatio)"
-                    class="vol-tag num"
-                    :class="volumeLevel(ix.volumeRatio)!.cls"
-                    :title="`量比 ${fmtNum(ix.volumeRatio)}：今日每分钟均成交额为前 5 日均值的倍数`"
-                  >量比 {{ fmtNum(ix.volumeRatio) }}</em>
+                  <MetricTip v-if="volumeLevel(ix.volumeRatio)" metric="volumeRatio">
+                    <em class="vol-tag num" :class="volumeLevel(ix.volumeRatio)!.cls">
+                      <span class="tip-term">量比</span> {{ fmtNum(ix.volumeRatio) }}
+                    </em>
+                  </MetricTip>
                 </span>
               </li>
             </ul>

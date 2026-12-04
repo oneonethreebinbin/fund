@@ -7,6 +7,7 @@ import { api } from '@/api';
 import type { DashboardDTO, IndexSeriesDTO, MarketSentimentDTO, MarketValuationDTO, PortfolioAnalyticsDTO, PortfolioIntradayDTO } from '@/api/types';
 import { fmtMoney, fmtNum, fmtPct, fmtDate, fmtDateTime, fmtAmountYi, volumeLevel, toneClass, METRIC_LABEL, DIRECTION_LABEL } from '@/utils/format';
 import { useMarketStream } from '@/composables/useMarketStream';
+import MetricTip from '@/components/MetricTip.vue';
 import SignalLamp from '@/components/SignalLamp.vue';
 import EChart from '@/components/EChart.vue';
 import DataCards from '@/components/DataCards.vue';
@@ -521,16 +522,27 @@ onMounted(() => load());
     <section v-if="valuation && valuation.erpPct !== null" class="panel valuation-bar">
       <div class="vb-main">
         <span class="sb-label">股债性价比</span>
-        <span class="num vb-erp">{{ fmtNum(valuation.erpPct) }}<small>pp</small></span>
+        <MetricTip metric="erp">
+          <span class="num vb-erp"><span class="tip-term">{{ fmtNum(valuation.erpPct) }}</span><small>pp</small></span>
+        </MetricTip>
         <span v-if="valuation.erpPercentile" class="vb-level" :class="erpPercentileCls">
           历史分位 {{ valuation.erpPercentile }}%
         </span>
         <span class="num sb-date">{{ fmtDate(valuation.asOf) }}</span>
       </div>
       <ul class="vb-facts">
-        <li><span class="sb-comp-label">{{ valuation.indexName }} PE</span><span class="num">{{ fmtNum(valuation.pe, 2) }}</span></li>
-        <li><span class="sb-comp-label">盈利收益率</span><span class="num">{{ fmtNum(valuation.earningsYieldPct, 2) }}%</span></li>
-        <li><span class="sb-comp-label">10 年国债</span><span class="num">{{ fmtNum(valuation.bondYieldPct, 2) }}%</span></li>
+        <li>
+          <MetricTip metric="pe"><span class="sb-comp-label tip-term">{{ valuation.indexName }} PE</span></MetricTip>
+          <span class="num">{{ fmtNum(valuation.pe, 2) }}</span>
+        </li>
+        <li>
+          <MetricTip metric="earningsYield"><span class="sb-comp-label tip-term">盈利收益率</span></MetricTip>
+          <span class="num">{{ fmtNum(valuation.earningsYieldPct, 2) }}%</span>
+        </li>
+        <li>
+          <MetricTip metric="bondYield"><span class="sb-comp-label tip-term">10 年国债</span></MetricTip>
+          <span class="num">{{ fmtNum(valuation.bondYieldPct, 2) }}%</span>
+        </li>
       </ul>
       <div class="sb-chart">
         <EChart v-if="valuationOption" :option="valuationOption" :height="isMobile ? 72 : 88" />
@@ -667,23 +679,29 @@ onMounted(() => load());
             <span class="index-name">{{ s.indexName }}</span>
             <span class="num index-close" :class="toneClass(s.changePct)">{{ fmtMoney(s.points[s.points.length - 1]?.close) }}</span>
             <span class="num" :class="toneClass(s.changePct)">{{ fmtPct(s.changePct) }}</span>
-            <span v-if="indexQuoteMap.get(s.indexCode)?.amount" class="num index-amount">
-              额 {{ fmtAmountYi(indexQuoteMap.get(s.indexCode)!.amount) }}
-            </span>
-            <span v-if="indexQuoteMap.get(s.indexCode)?.turnoverRate" class="num index-amount">
-              换手 {{ fmtNum(indexQuoteMap.get(s.indexCode)!.turnoverRate, 2) }}%
-            </span>
-            <span v-if="indexQuoteMap.get(s.indexCode)?.amplitude" class="num index-amount">
-              振幅 {{ fmtNum(indexQuoteMap.get(s.indexCode)!.amplitude, 2) }}%
-            </span>
-            <span
-              v-if="volumeLevel(indexQuoteMap.get(s.indexCode)?.volumeRatio)"
-              class="vol-tag num"
-              :class="volumeLevel(indexQuoteMap.get(s.indexCode)!.volumeRatio)!.cls"
-              :title="`量比 ${fmtNum(indexQuoteMap.get(s.indexCode)!.volumeRatio)}：今日每分钟均成交额为前 5 日均值的倍数`"
-            >
-              量比 {{ fmtNum(indexQuoteMap.get(s.indexCode)!.volumeRatio) }}
-            </span>
+            <MetricTip v-if="indexQuoteMap.get(s.indexCode)?.amount" metric="amount">
+              <span class="num index-amount">
+                <span class="tip-term">额</span> {{ fmtAmountYi(indexQuoteMap.get(s.indexCode)!.amount) }}
+              </span>
+            </MetricTip>
+            <MetricTip v-if="indexQuoteMap.get(s.indexCode)?.turnoverRate" metric="turnover">
+              <span class="num index-amount">
+                <span class="tip-term">换手</span> {{ fmtNum(indexQuoteMap.get(s.indexCode)!.turnoverRate, 2) }}%
+              </span>
+            </MetricTip>
+            <MetricTip v-if="indexQuoteMap.get(s.indexCode)?.amplitude" metric="amplitude">
+              <span class="num index-amount">
+                <span class="tip-term">振幅</span> {{ fmtNum(indexQuoteMap.get(s.indexCode)!.amplitude, 2) }}%
+              </span>
+            </MetricTip>
+            <MetricTip v-if="volumeLevel(indexQuoteMap.get(s.indexCode)?.volumeRatio)" metric="volumeRatio">
+              <span
+                class="vol-tag num"
+                :class="volumeLevel(indexQuoteMap.get(s.indexCode)!.volumeRatio)!.cls"
+              >
+                <span class="tip-term">量比</span> {{ fmtNum(indexQuoteMap.get(s.indexCode)!.volumeRatio) }}
+              </span>
+            </MetricTip>
             <span class="index-range num">近 60 日</span>
           </div>
           <div class="index-spark" @click="goIndexDetail">
