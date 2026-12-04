@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus/es/components/message/index';
 import { FullScreen, Refresh } from '@element-plus/icons-vue';
 import { api } from '@/api';
 import type { AlertDTO, DashboardDTO, HotFundListDTO, PortfolioAnalyticsDTO, PortfolioIntradayDTO } from '@/api/types';
-import { FUND_TYPE_LABEL, fmtDate, fmtMoney, fmtPct, toneClass } from '@/utils/format';
+import { FUND_TYPE_LABEL, fmtAmountYi, fmtDate, fmtMoney, fmtNum, fmtPct, toneClass, volumeLevel } from '@/utils/format';
 import { useMarketStream } from '@/composables/useMarketStream';
 import SignalLamp from '@/components/SignalLamp.vue';
 import EChart from '@/components/EChart.vue';
@@ -303,9 +303,22 @@ const posRows = computed(() => {
             <h2 class="panel-title">市场指数</h2>
             <ul v-if="indices.length" class="index-list">
               <li v-for="ix in indices" :key="ix.indexCode">
-                <span class="ix-name">{{ ix.indexName }}</span>
+                <span class="ix-name">
+                  {{ ix.indexName }}
+                  <span class="num ix-amount">额 {{ fmtAmountYi(ix.amount) }}</span>
+                  <span v-if="ix.turnoverRate" class="num ix-amount">换手 {{ fmtNum(ix.turnoverRate, 2) }}%</span>
+                  <span v-if="ix.amplitude" class="num ix-amount">振幅 {{ fmtNum(ix.amplitude, 2) }}%</span>
+                </span>
                 <strong class="ix-close num">{{ fmtMoney(ix.close) }}</strong>
-                <span class="ix-pct num" :class="toneClass(ix.changePct)">{{ fmtPct(ix.changePct) }}</span>
+                <span class="ix-pct num" :class="toneClass(ix.changePct)">
+                  {{ fmtPct(ix.changePct) }}
+                  <em
+                    v-if="volumeLevel(ix.volumeRatio)"
+                    class="vol-tag num"
+                    :class="volumeLevel(ix.volumeRatio)!.cls"
+                    :title="`量比 ${fmtNum(ix.volumeRatio)}：今日每分钟均成交额为前 5 日均值的倍数`"
+                  >量比 {{ fmtNum(ix.volumeRatio) }}</em>
+                </span>
               </li>
             </ul>
             <p v-else class="empty-hint">指数行情加载中</p>
@@ -498,8 +511,16 @@ const posRows = computed(() => {
 }
 .index-list li + li { border-top: 1px solid var(--panel-2); }
 .ix-name { font-size: 13px; color: var(--ink-dim); }
+.ix-amount { font-size: 11px; color: var(--ink-faint); margin-left: 6px; }
 .ix-close { font-size: 20px; font-weight: 650; color: var(--ink); }
 .ix-pct { font-size: 15px; font-weight: 600; min-width: 72px; text-align: right; }
+
+/* 放量标签：琥珀只属于显著放量（有信号），普通放量用交互蓝，缩量用绿色降调 */
+.vol-tag { font-size: 11px; font-style: normal; padding: 1px 7px; border-radius: 7px; white-space: nowrap; margin-left: 6px; vertical-align: 1px; }
+.vol-high { background: var(--signal-soft); color: var(--signal-strong); font-weight: 650; }
+.vol-up { background: var(--accent-soft); color: var(--accent); }
+.vol-flat { color: var(--ink-dim); }
+.vol-low { background: var(--down-soft); color: var(--down); }
 
 /* 热门榜 */
 .hot-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }

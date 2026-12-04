@@ -110,7 +110,8 @@ export function summarizeLedgers(
 ): {
   /** 最新净值日：持仓中所有「有净值」基金里最新的那个 nav_date（不是随便一只持仓的日期） */
   asOfDate: string | null;
-  positions: PositionItemDTO[];
+  /** 不含 navStatus：净值公布状态需要最近交易日，由调用方（holdingsService）补齐 */
+  positions: Omit<PositionItemDTO, 'navStatus'>[];
   totalCost: string;
   totalInvested: string;
   totalValue: string;
@@ -119,7 +120,7 @@ export function summarizeLedgers(
   totalReturn: string;
   totalReturnPct: string;
 } {
-  const positions: PositionItemDTO[] = [];
+  const positions: Omit<PositionItemDTO, 'navStatus'>[] = [];
   let totalCost = ZERO;
   let totalInvested = ZERO;
   let totalValue = ZERO;

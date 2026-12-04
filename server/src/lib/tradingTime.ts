@@ -78,3 +78,24 @@ export function isTradingSession(now = new Date()): boolean {
   if (HOLIDAYS.has(date)) return false;
   return (minutes >= 9 * 60 + 30 && minutes <= 11 * 60 + 30) || (minutes >= 13 * 60 && minutes <= 15 * 60);
 }
+
+/** 全天交易分钟数（上午 + 下午各 120） */
+export const FULL_TRADING_MINUTES = 240;
+
+/**
+ * 当日已交易分钟数（0–240）：用于量比的分钟口径。
+ * 09:30 前为 0，午休按 120 计，15:00 后为满 240；非交易日为 0。
+ */
+export function elapsedTradingMinutes(now = new Date()): number {
+  const { date, weekday, minutes } = shanghaiClock(now);
+  if (weekday === 0 || weekday === 6) return 0;
+  if (HOLIDAYS.has(date)) return 0;
+  const open = 9 * 60 + 30;
+  const lunchEnd = 13 * 60;
+  const close = 15 * 60;
+  if (minutes < open) return 0;
+  if (minutes <= 11 * 60 + 30) return minutes - open;
+  if (minutes < lunchEnd) return 120;
+  if (minutes <= close) return 120 + (minutes - lunchEnd);
+  return FULL_TRADING_MINUTES;
+}

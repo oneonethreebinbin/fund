@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isTradingDate, isTradingSession, isTradingCalendarStale, isValidIsoDate, nextTradingDate, shanghaiClock, tradingCalendarCoverage } from '../src/lib/tradingTime.js';
+import { isTradingDate, isTradingSession, isTradingCalendarStale, isValidIsoDate, nextTradingDate, shanghaiClock, tradingCalendarCoverage, elapsedTradingMinutes } from '../src/lib/tradingTime.js';
 
 /** 以 UTC 时刻构造：shanghaiClock 按 UTC+8 推算 */
 const utc = (iso: string) => new Date(`${iso}Z`);
@@ -77,6 +77,36 @@ describe('isTradingSession', () => {
   it('周末与节假日任何时刻为 false', () => {
     expect(isTradingSession(utc('2026-01-03T02:00:00'))).toBe(false); // 周六盘中
     expect(isTradingSession(utc('2026-10-01T02:00:00'))).toBe(false); // 国庆盘中
+  });
+});
+
+describe('elapsedTradingMinutes', () => {
+  it('开盘前为 0', () => {
+    expect(elapsedTradingMinutes(utc('2026-01-05T01:29:00'))).toBe(0); // 上海 09:29
+  });
+
+  it('上午盘中按开盘时长计', () => {
+    expect(elapsedTradingMinutes(utc('2026-01-05T01:30:00'))).toBe(0); // 09:30 整
+    expect(elapsedTradingMinutes(utc('2026-01-05T02:00:00'))).toBe(30); // 10:00
+    expect(elapsedTradingMinutes(utc('2026-01-05T03:30:00'))).toBe(120); // 11:30
+  });
+
+  it('午休按上午 120 分钟计', () => {
+    expect(elapsedTradingMinutes(utc('2026-01-05T04:00:00'))).toBe(120); // 12:00
+  });
+
+  it('下午盘中在上午基础上累计', () => {
+    expect(elapsedTradingMinutes(utc('2026-01-05T05:30:00'))).toBe(150); // 13:30
+    expect(elapsedTradingMinutes(utc('2026-01-05T07:00:00'))).toBe(240); // 15:00 收盘
+  });
+
+  it('收盘后为满 240，量比退化为成交额比值', () => {
+    expect(elapsedTradingMinutes(utc('2026-01-05T08:00:00'))).toBe(240); // 16:00
+  });
+
+  it('周末与节假日为 0', () => {
+    expect(elapsedTradingMinutes(utc('2026-01-03T02:00:00'))).toBe(0); // 周六
+    expect(elapsedTradingMinutes(utc('2026-10-01T02:00:00'))).toBe(0); // 国庆
   });
 });
 

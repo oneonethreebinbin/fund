@@ -292,6 +292,12 @@ export interface IndexPoint {
   tradeDate: string;
   close: number;
   changePct: number | null;
+  /** 当日成交额（元），上游缺失时为 null */
+  amount: number | null;
+  /** 当日换手率（%），东财 f61，上游缺失时为 null */
+  turnoverRate: number | null;
+  /** 当日振幅（%），东财 f58 =（最高-最低）/前收盘，上游缺失时为 null */
+  amplitude: number | null;
 }
 
 export interface IndexHistoryResult {
@@ -299,11 +305,11 @@ export interface IndexHistoryResult {
   points: IndexPoint[];
 }
 
-/** 拉取单只指数自 startDate 起的日线收盘价，change_pct 由前收盘价计算 */
+/** 拉取单只指数自 startDate 起的日线收盘价、成交额（f57）、振幅（f58）与换手率（f61），change_pct 由前收盘价计算 */
 export async function fetchIndexHistory(indexCode: string, startDate = '2020-01-01'): Promise<IndexHistoryResult> {
   const secid = indexSecid(indexCode);
   const beg = startDate.replace(/-/g, '');
-  const url = `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${secid}&fields1=f1,f2,f3&fields2=f51,f53&klt=101&fqt=1&beg=${beg}&end=20500101&lmt=3000`;
+  const url = `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${secid}&fields1=f1,f2,f3&fields2=f51,f53,f57,f58,f61&klt=101&fqt=1&beg=${beg}&end=20500101&lmt=3000`;
   const text = await fetchWithRetry(url, 2, QUOTE_HEADERS);
   const data = JSON.parse(text) as { data?: { code: string; name: string; klines?: string[] } };
   const payload = data.data;
@@ -312,8 +318,11 @@ export async function fetchIndexHistory(indexCode: string, startDate = '2020-01-
   const points: IndexPoint[] = [];
   let prevClose: number | null = null;
   for (const line of payload.klines) {
-    const [date, closeRaw] = line.split(',');
+    const [date, closeRaw, amountRaw, amplitudeRaw, turnoverRaw] = line.split(',');
     const close = Number(closeRaw);
+    const amount = Number(amountRaw);
+    const amplitude = Number(amplitudeRaw);
+    const turnover = Number(turnoverRaw);
     if (!date || !Number.isFinite(close) || close <= 0) continue;
     points.push({
       indexCode: payload.code ?? indexCode,
@@ -321,6 +330,9 @@ export async function fetchIndexHistory(indexCode: string, startDate = '2020-01-
       tradeDate: date!,
       close,
       changePct: prevClose !== null && prevClose > 0 ? Number((((close - prevClose) / prevClose) * 100).toFixed(4)) : null,
+      amount: Number.isFinite(amount) && amount > 0 ? amount : null,
+      amplitude: Number.isFinite(amplitude) && amplitude > 0 ? amplitude : null,
+      turnoverRate: Number.isFinite(turnover) && turnover > 0 ? turnover : null,
     });
     prevClose = close;
   }

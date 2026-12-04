@@ -519,7 +519,12 @@ onMounted(async () => {
         <el-table-column label="基金" min-width="180">
           <template #default="{ row }">
             <router-link class="fund-link" :to="{ name: 'fund-detail', params: { code: row.fundCode } }">
-              <b>{{ row.fundName }}</b>
+              <b>
+                {{ row.fundName }}
+                <el-tag :type="row.navStatus === 'confirmed' ? 'success' : 'info'" size="small" effect="plain" disable-transitions>
+                  {{ row.navStatus === 'confirmed' ? '已公布' : '待公布' }}
+                </el-tag>
+              </b>
               <span class="fund-code num">{{ row.fundCode }} · {{ FUND_TYPE_LABEL[row.fundType] }}</span>
             </router-link>
           </template>
@@ -561,7 +566,7 @@ onMounted(async () => {
         :fields="[
           { label: '份额', value: (r) => fmtMoney(r.shares) },
           { label: '成本', value: (r) => '¥' + fmtMoney(r.costBasis) },
-          { label: '最新净值', value: (r) => r.latestNav ?? '--' },
+          { label: '最新净值', value: (r) => (r.navStatus === 'confirmed' ? (r.latestNav ?? '--') : `${r.latestNav ?? '--'}（待公布）`) },
           { label: '当日涨跌', value: (r) => fmtPct(r.dailyReturnPct), tone: (r) => toneClass(r.dailyReturnPct) },
           { label: '当日盈亏', value: (r) => fmtMoney(r.dayProfit), tone: (r) => toneClass(r.dayProfit) },
           { label: '市值', value: (r) => '¥' + fmtMoney(r.marketValue) },

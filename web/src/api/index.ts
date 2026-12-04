@@ -2,7 +2,7 @@ import { request, getToken, apiUrl } from './http';
 import type {
   AddFundResultDTO, AlertDTO, AlertEventDTO, AnalyticsDTO, AuthResponseDTO, BenchmarkSeriesDTO, ConcentrationDTO, DashboardDTO,
   DcaGenerateResultDTO, DcaOrderDTO, DcaPlanDTO, DigestDTO,
-  FundDTO, FundEstimateDTO, FundHoldingsDTO, FundHoldingsHistoryDTO, FundProfileDTO, FundSearchResultDTO, HoldingsSummaryDTO, HotFundListDTO, NavHistoryDTO, PortfolioAnalyticsDTO, PublicUserDTO, SyncStatusDTO, TransactionDTO,
+  FundDTO, FundEstimateDTO, FundHoldingsDTO, FundHoldingsHistoryDTO, FundProfileDTO, FundSearchResultDTO, HoldingsSummaryDTO, HotFundListDTO, MarketSentimentDTO, MarketValuationDTO, NavHistoryDTO, PortfolioAnalyticsDTO, PublicUserDTO, SyncStatusDTO, TransactionDTO,
 } from './types';
 
 /** 二进制下载：CSV 导出走原生 fetch，避免 JSON 解析 */
@@ -98,6 +98,8 @@ export const api = {
 
   // 行情（SSE 短时效 ticket）
   streamTicket: () => request<{ ticket: string }>('/api/market/stream-ticket', { method: 'POST' }),
+  marketSentiment: () => request<MarketSentimentDTO>('/api/market/sentiment'),
+  marketValuation: () => request<MarketValuationDTO>('/api/market/valuation', { silent: true }),
 
   // 定投计划
   dcaPlans: () => request<DcaPlanDTO[]>('/api/dca/plans'),

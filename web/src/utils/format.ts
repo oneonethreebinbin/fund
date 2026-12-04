@@ -73,6 +73,23 @@ export function fmtDate(iso: string | null | undefined): string {
   return iso.slice(0, 10);
 }
 
+/** 成交额按亿元展示（元 → 亿），缺失为 '--' */
+export function fmtAmountYi(v: string | number | null | undefined): string {
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isFinite(n) || n <= 0) return '--';
+  return `${(n / 1e8).toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}亿`;
+}
+
+/** 放量状态标签：≥1.5 显著放量，≥1.2 放量，≤0.8 缩量，其余平量 */
+export function volumeLevel(v: string | number | null | undefined): { label: string; cls: string } | null {
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  if (n >= 1.5) return { label: '显著放量', cls: 'vol-high' };
+  if (n >= 1.2) return { label: '放量', cls: 'vol-up' };
+  if (n <= 0.8) return { label: '缩量', cls: 'vol-low' };
+  return { label: '平量', cls: 'vol-flat' };
+}
+
 export function fmtDateTime(iso: string | null | undefined): string {
   if (!iso) return '--';
   const d = new Date(iso);

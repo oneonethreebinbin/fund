@@ -1,6 +1,6 @@
 import { logger } from '../lib/logger.js';
 import { fetchIndexHistory, INDEX_CODES } from '../fetcher/eastmoney.js';
-import { diffIndexPoints } from '../lib/indexDiff.js';
+import { diffIndexPoints, indexExistingKey } from '../lib/indexDiff.js';
 import { runJob } from './runJob.js';
 import type { PoolClient } from '../db/pool.js';
 
@@ -26,11 +26,11 @@ export async function fetchIndexJob(): Promise<{ updated: number; skipped: numbe
       try {
         const { points } = await fetchIndexHistory(code, INDEX_HISTORY_START);
 
-        const existingRes = await client.query<{ d: string; c: string }>(
-          `SELECT trade_date::text AS d, close::text AS c FROM index_quotes WHERE index_code = $1`,
+        const existingRes = await client.query<{ d: string; c: string; a: string | null; t: string | null; amp: string | null }>(
+          `SELECT trade_date::text AS d, close::text AS c, amount::text AS a, turnover_rate::text AS t, amplitude::text AS amp FROM index_quotes WHERE index_code = $1`,
           [code]
         );
-        const existing = new Map(existingRes.rows.map((r) => [r.d, r.c]));
+        const existing = new Map(existingRes.rows.map((r) => [r.d, indexExistingKey({ close: r.c, amount: r.a, turnoverRate: r.t, amplitude: r.amp })]));
         const toUpsert = diffIndexPoints(points, existing);
         skipped += points.length - toUpsert.length;
 
@@ -39,18 +39,30 @@ export async function fetchIndexJob(): Promise<{ updated: number; skipped: numbe
           const values: unknown[] = [];
           const rows: string[] = [];
           chunk.forEach((p, idx) => {
-            const b = idx * 5;
-            rows.push(`($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5})`);
-            // close 按 NUMERIC(12,4) 口径取 4 位小数，与 diff 口径一致，避免每日无谓重写
-            values.push(p.indexCode, p.indexName, p.tradeDate, Number(p.close.toFixed(4)), p.changePct);
+            const b = idx * 8;
+            rows.push(`($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5}, $${b + 6}, $${b + 7}, $${b + 8})`);
+            // close/amount/turnover/amplitude 按 NUMERIC 口径取小数，与 diff 口径一致，避免每日无谓重写
+            values.push(
+              p.indexCode,
+              p.indexName,
+              p.tradeDate,
+              Number(p.close.toFixed(4)),
+              p.changePct,
+              p.amount === null ? null : Number(p.amount.toFixed(2)),
+              p.turnoverRate === null ? null : Number(p.turnoverRate.toFixed(4)),
+              p.amplitude === null ? null : Number(p.amplitude.toFixed(4))
+            );
           });
           await client.query(
-            `INSERT INTO index_quotes (index_code, index_name, trade_date, close, change_pct)
+            `INSERT INTO index_quotes (index_code, index_name, trade_date, close, change_pct, amount, turnover_rate, amplitude)
              VALUES ${rows.join(', ')}
              ON CONFLICT (index_code, trade_date) DO UPDATE
                SET index_name = EXCLUDED.index_name,
                    close = EXCLUDED.close,
-                   change_pct = COALESCE(EXCLUDED.change_pct, index_quotes.change_pct)`,
+                   change_pct = COALESCE(EXCLUDED.change_pct, index_quotes.change_pct),
+                   amount = COALESCE(EXCLUDED.amount, index_quotes.amount),
+                   turnover_rate = COALESCE(EXCLUDED.turnover_rate, index_quotes.turnover_rate),
+                   amplitude = COALESCE(EXCLUDED.amplitude, index_quotes.amplitude)`,
             values
           );
           updated += chunk.length;

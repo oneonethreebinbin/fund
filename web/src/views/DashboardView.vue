@@ -4,8 +4,8 @@ import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Refresh } from '@element-plus/icons-vue';
 import { api } from '@/api';
-import type { DashboardDTO, IndexSeriesDTO, PortfolioAnalyticsDTO, PortfolioIntradayDTO } from '@/api/types';
-import { fmtMoney, fmtPct, fmtDate, fmtDateTime, toneClass, METRIC_LABEL, DIRECTION_LABEL } from '@/utils/format';
+import type { DashboardDTO, IndexSeriesDTO, MarketSentimentDTO, MarketValuationDTO, PortfolioAnalyticsDTO, PortfolioIntradayDTO } from '@/api/types';
+import { fmtMoney, fmtNum, fmtPct, fmtDate, fmtDateTime, fmtAmountYi, volumeLevel, toneClass, METRIC_LABEL, DIRECTION_LABEL } from '@/utils/format';
 import { useMarketStream } from '@/composables/useMarketStream';
 import SignalLamp from '@/components/SignalLamp.vue';
 import EChart from '@/components/EChart.vue';
@@ -20,14 +20,24 @@ const syncing = ref(false);
 const data = ref<DashboardDTO | null>(null);
 const analysis = ref<PortfolioAnalyticsDTO | null>(null);
 const lampRules = ref<Awaited<ReturnType<typeof api.alerts>>>([]);
+const sentiment = ref<MarketSentimentDTO | null>(null);
+const valuation = ref<MarketValuationDTO | null>(null);
 
 async function load() {
   loading.value = true;
   try {
-    const [d, rules, ana] = await Promise.all([api.dashboard(), api.alerts(), api.analysisOverview()]);
+    const [d, rules, ana, senti, vali] = await Promise.all([
+      api.dashboard(),
+      api.alerts(),
+      api.analysisOverview(),
+      api.marketSentiment().catch(() => null),
+      api.marketValuation().catch(() => null),
+    ]);
     data.value = d;
     lampRules.value = rules;
     analysis.value = ana;
+    sentiment.value = senti;
+    valuation.value = vali;
   } finally {
     loading.value = false;
   }
@@ -41,6 +51,9 @@ const { snapshot: live, connected: liveConnected } = useMarketStream();
 
 const liveIndexMap = computed(() => new Map((live.value?.indices ?? []).map((i) => [i.indexCode, i])));
 const liveTradeDate = computed(() => live.value?.asOf.slice(0, 10) ?? null);
+
+/** 指数快照（成交额 / 放量倍数）：来自服务端日线快照，不随实时帧重算 */
+const indexQuoteMap = computed(() => new Map((data.value?.indices ?? []).map((i) => [i.indexCode, i])));
 
 /** 指数迷你走势 + 最新点位：只依赖 live 快照，盘中每帧更新（图很小，代价可忽略） */
 const indexSeries = computed<IndexSeriesDTO[]>(() => {
@@ -348,9 +361,106 @@ function sparkOption(s: IndexSeriesDTO) {
   };
 }
 
+/* 情绪配色：沿用红涨绿跌的约定——恐慌偏绿、贪婪偏红、中性灰 */
+const sentimentColor = computed(() => {
+  const lv = sentiment.value?.level;
+  if (lv === 'extreme_fear' || lv === 'fear') return '#2fa46c';
+  if (lv === 'extreme_greed' || lv === 'greed') return '#e5484d';
+  return '#98a2b3';
+});
+
+function compColor(score: number): string {
+  if (score <= 40) return '#2fa46c';
+  if (score <= 60) return '#98a2b3';
+  return '#e5484d';
+}
+
+/** 60 日情绪分迷你曲线：50 分为中性虚线 */
+const sentimentOption = computed(() => {
+  const s = sentiment.value;
+  if (!s?.history.length) return null;
+  const color = sentimentColor.value;
+  return {
+    grid: { left: 0, right: 0, top: 4, bottom: 0 },
+    tooltip: {
+      trigger: 'axis',
+      ...TOOLTIP,
+      formatter: (params: unknown) => {
+        const p = (params as { name: string; value: number }[])[0];
+        return `${p?.name}<br/>情绪分 <b>${p?.value}</b>`;
+      },
+    },
+    xAxis: { type: 'category', show: false, data: s.history.map((h) => h.date) },
+    yAxis: { type: 'value', show: false, min: 0, max: 100 },
+    series: [
+      {
+        type: 'line',
+        data: s.history.map((h) => h.score),
+        showSymbol: false,
+        lineStyle: softLine(color),
+        itemStyle: { color },
+        areaStyle: areaFill(color, 0.1),
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          label: { show: false },
+          lineStyle: { type: 'dashed', color: '#98a2b3', width: 1 },
+          data: [{ yAxis: 50 }],
+        },
+      },
+    ],
+  };
+});
+
 function goIndexDetail() {
   /* 指数暂无详情页 */
 }
+
+/* 股债性价比：ERP 迷你走势，0 轴为股债平衡线 */
+const valuationOption = computed(() => {
+  const v = valuation.value;
+  if (!v?.history.length) return null;
+  const color = CHART_COLORS[0]!;
+  return {
+    grid: { left: 0, right: 0, top: 4, bottom: 0 },
+    tooltip: {
+      trigger: 'axis',
+      ...TOOLTIP,
+      formatter: (params: unknown) => {
+        const p = (params as { name: string; value: number }[])[0];
+        return `${p?.name}<br/>股债利差 <b>${p?.value}</b> pp`;
+      },
+    },
+    xAxis: { type: 'category', show: false, data: v.history.map((h) => h.date) },
+    yAxis: { type: 'value', show: false },
+    series: [
+      {
+        type: 'line',
+        data: v.history.map((h) => Number(h.erp)),
+        showSymbol: false,
+        lineStyle: softLine(color),
+        itemStyle: { color },
+        areaStyle: areaFill(color, 0.1),
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          label: { show: false },
+          lineStyle: { type: 'dashed', color: '#98a2b3', width: 1 },
+          data: [{ yAxis: 0 }],
+        },
+      },
+    ],
+  };
+});
+
+/** ERP 分位着色：越高说明股票相对债券越有吸引力，≥70 用信号琥珀提示 */
+const erpPercentileCls = computed(() => {
+  const p = Number(valuation.value?.erpPercentile);
+  if (!Number.isFinite(p)) return '';
+  if (p >= 70) return 'vb-high';
+  if (p <= 30) return 'vb-low';
+  return '';
+});
 
 onMounted(() => load());
 </script>
@@ -381,6 +491,50 @@ onMounted(() => load());
       <div class="ib-side">
         <span class="ib-time num">{{ intraday.asOf ? fmtDateTime(intraday.asOf) : '--' }} 更新</span>
         <span class="ib-note">{{ liveConnected ? '3 秒实时推送' : '连接中…' }} · 估算值</span>
+      </div>
+    </section>
+
+    <!-- 市场情绪：自算恐贪指数，客观统计非投资建议 -->
+    <section v-if="sentiment && sentiment.score !== null" class="panel sentiment-bar">
+      <div class="sb-main">
+        <span class="sb-label">市场情绪</span>
+        <span class="num sb-score" :style="{ color: sentimentColor }">{{ sentiment.score }}</span>
+        <span class="sb-level" :style="{ color: sentimentColor }">{{ sentiment.levelLabel }}</span>
+        <span class="num sb-date">{{ fmtDate(sentiment.asOf) }}</span>
+      </div>
+      <ul class="sb-comps">
+        <li v-for="c in sentiment.components" :key="c.key">
+          <span class="sb-comp-label">{{ c.label }}</span>
+          <span class="sb-comp-track">
+            <span class="sb-comp-fill" :style="{ width: c.score + '%', background: compColor(c.score) }"></span>
+          </span>
+          <span class="num sb-comp-value">{{ c.value }}</span>
+        </li>
+      </ul>
+      <div class="sb-chart">
+        <EChart v-if="sentimentOption" :option="sentimentOption" :height="isMobile ? 72 : 88" />
+        <span class="sb-note">{{ sentiment.note }}</span>
+      </div>
+    </section>
+
+    <!-- 股债性价比：沪深300盈利收益率 vs 10年国债收益率（FED 模型），只给信号 -->
+    <section v-if="valuation && valuation.erpPct !== null" class="panel valuation-bar">
+      <div class="vb-main">
+        <span class="sb-label">股债性价比</span>
+        <span class="num vb-erp">{{ fmtNum(valuation.erpPct) }}<small>pp</small></span>
+        <span v-if="valuation.erpPercentile" class="vb-level" :class="erpPercentileCls">
+          历史分位 {{ valuation.erpPercentile }}%
+        </span>
+        <span class="num sb-date">{{ fmtDate(valuation.asOf) }}</span>
+      </div>
+      <ul class="vb-facts">
+        <li><span class="sb-comp-label">{{ valuation.indexName }} PE</span><span class="num">{{ fmtNum(valuation.pe, 2) }}</span></li>
+        <li><span class="sb-comp-label">盈利收益率</span><span class="num">{{ fmtNum(valuation.earningsYieldPct, 2) }}%</span></li>
+        <li><span class="sb-comp-label">10 年国债</span><span class="num">{{ fmtNum(valuation.bondYieldPct, 2) }}%</span></li>
+      </ul>
+      <div class="sb-chart">
+        <EChart v-if="valuationOption" :option="valuationOption" :height="isMobile ? 72 : 88" />
+        <span class="sb-note">{{ valuation.note }}</span>
       </div>
     </section>
 
@@ -513,6 +667,23 @@ onMounted(() => load());
             <span class="index-name">{{ s.indexName }}</span>
             <span class="num index-close" :class="toneClass(s.changePct)">{{ fmtMoney(s.points[s.points.length - 1]?.close) }}</span>
             <span class="num" :class="toneClass(s.changePct)">{{ fmtPct(s.changePct) }}</span>
+            <span v-if="indexQuoteMap.get(s.indexCode)?.amount" class="num index-amount">
+              额 {{ fmtAmountYi(indexQuoteMap.get(s.indexCode)!.amount) }}
+            </span>
+            <span v-if="indexQuoteMap.get(s.indexCode)?.turnoverRate" class="num index-amount">
+              换手 {{ fmtNum(indexQuoteMap.get(s.indexCode)!.turnoverRate, 2) }}%
+            </span>
+            <span v-if="indexQuoteMap.get(s.indexCode)?.amplitude" class="num index-amount">
+              振幅 {{ fmtNum(indexQuoteMap.get(s.indexCode)!.amplitude, 2) }}%
+            </span>
+            <span
+              v-if="volumeLevel(indexQuoteMap.get(s.indexCode)?.volumeRatio)"
+              class="vol-tag num"
+              :class="volumeLevel(indexQuoteMap.get(s.indexCode)!.volumeRatio)!.cls"
+              :title="`量比 ${fmtNum(indexQuoteMap.get(s.indexCode)!.volumeRatio)}：今日每分钟均成交额为前 5 日均值的倍数`"
+            >
+              量比 {{ fmtNum(indexQuoteMap.get(s.indexCode)!.volumeRatio) }}
+            </span>
             <span class="index-range num">近 60 日</span>
           </div>
           <div class="index-spark" @click="goIndexDetail">
@@ -563,7 +734,12 @@ onMounted(() => load());
         <el-table-column label="基金" min-width="180">
           <template #default="{ row }">
             <router-link class="fund-link" :to="{ name: 'fund-detail', params: { code: row.fundCode } }">
-              <b>{{ row.fundName }}</b>
+              <b>
+                {{ row.fundName }}
+                <el-tag :type="row.navStatus === 'confirmed' ? 'success' : 'info'" size="small" effect="plain" disable-transitions>
+                  {{ row.navStatus === 'confirmed' ? '已公布' : '待公布' }}
+                </el-tag>
+              </b>
               <span class="fund-code num">{{ row.fundCode }}</span>
             </router-link>
           </template>
@@ -624,7 +800,7 @@ onMounted(() => load());
             tone: (r) => toneClass(r.totalReturnPct),
             full: true,
           },
-          { label: '净值日期', value: (r) => fmtDate(r.navDate), full: true },
+          { label: '净值日期', value: (r) => (r.navStatus === 'confirmed' ? fmtDate(r.navDate) : `${fmtDate(r.navDate)}（待公布）`), full: true },
         ]"
         @row-click="openRow"
       />
@@ -793,6 +969,14 @@ onMounted(() => load());
 .index-name { font-size: 12px; color: var(--ink-dim); }
 .index-close { font-size: 17px; font-weight: 600; }
 .index-range { font-size: 10px; color: var(--ink-faint); margin-left: auto; }
+.index-amount { font-size: 11px; color: var(--ink-dim); }
+
+/* 放量标签：琥珀只属于显著放量（有信号），普通放量用交互蓝，缩量用绿色降调 */
+.vol-tag { font-size: 10px; padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
+.vol-high { background: var(--signal-soft); color: var(--signal-strong); font-weight: 650; }
+.vol-up { background: var(--accent-soft); color: var(--accent); }
+.vol-flat { color: var(--ink-dim); }
+.vol-low { background: var(--down-soft); color: var(--down); }
 
 .two-col {
   display: grid;
@@ -862,5 +1046,42 @@ onMounted(() => load());
 
   .two-col { gap: 12px; margin: 12px 0; }
   .panel-note { font-size: 11px; }
+}
+
+/* 市场情绪氛围条 */
+.sentiment-bar { display: flex; gap: 18px 28px; align-items: center; flex-wrap: wrap; }
+.sb-main { display: flex; align-items: baseline; gap: 10px; }
+.sb-label { font-size: 13px; color: var(--ink-dim); }
+.sb-score { font-size: 34px; font-weight: 700; line-height: 1; }
+.sb-level { font-size: 14px; font-weight: 600; }
+.sb-date { font-size: 12px; color: var(--ink-faint); }
+.sb-comps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 240px; }
+.sb-comps li { display: grid; grid-template-columns: auto 96px auto; gap: 8px; align-items: center; }
+.sb-comp-label { font-size: 12px; color: var(--ink-dim); white-space: nowrap; }
+.sb-comp-track { display: block; height: 6px; border-radius: 3px; background: var(--panel-dim, rgba(0, 0, 0, 0.06)); overflow: hidden; }
+.sb-comp-fill { display: block; height: 100%; border-radius: 3px; }
+.sb-comp-value { font-size: 12px; color: var(--ink-dim); }
+.sb-chart { flex: 1 1 180px; min-width: 180px; }
+.sb-note { display: block; margin-top: 4px; font-size: 11px; color: var(--ink-faint); }
+
+/* 股债性价比条：布局与情绪条同构 */
+.valuation-bar { display: flex; gap: 18px 28px; align-items: center; flex-wrap: wrap; }
+.vb-main { display: flex; align-items: baseline; gap: 10px; }
+.vb-erp { font-size: 34px; font-weight: 700; line-height: 1; color: var(--ink-deep); }
+.vb-erp small { font-size: 13px; font-weight: 500; color: var(--ink-faint); margin-left: 2px; }
+.vb-level { font-size: 14px; font-weight: 600; color: var(--ink-dim); }
+.vb-level.vb-high { background: var(--signal-soft); color: var(--signal-strong); padding: 1px 8px; border-radius: 8px; }
+.vb-level.vb-low { background: var(--down-soft); color: var(--down); padding: 1px 8px; border-radius: 8px; }
+.vb-facts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 200px; }
+.vb-facts li { display: grid; grid-template-columns: auto auto; gap: 10px; align-items: baseline; justify-content: space-between; }
+
+@media (max-width: 768px) {
+  .sentiment-bar { gap: 12px; }
+  .sb-main { flex-basis: 100%; }
+  .sb-comps { flex-basis: 100%; min-width: 0; }
+  .sb-chart { flex-basis: 100%; }
+  .valuation-bar { gap: 12px; }
+  .vb-main { flex-basis: 100%; }
+  .vb-facts { flex-basis: 100%; min-width: 0; flex-direction: row; gap: 16px; }
 }
 </style>

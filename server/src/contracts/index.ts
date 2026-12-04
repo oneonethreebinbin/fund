@@ -136,6 +136,8 @@ export interface PositionItemDTO {
   costBasis: string;
   latestNav: string | null;
   navDate: string | null;
+  /** 净值公布状态：confirmed=已覆盖最近交易日（√），pending=官方净值未到（估值中） */
+  navStatus: 'confirmed' | 'pending';
   marketValue: string | null;
   totalReturn: string | null;
   totalReturnPct: string | null;
@@ -207,6 +209,14 @@ export interface IndexQuoteDTO {
   tradeDate: string;
   close: string;
   changePct: string;
+  /** 当日成交额（元），存量历史未回填时为 null */
+  amount: string | null;
+  /** 当日换手率（%），存量历史未回填时为 null */
+  turnoverRate: string | null;
+  /** 当日振幅（%）=（最高-最低）/前收盘，存量历史未回填时为 null */
+  amplitude: string | null;
+  /** 量比：今日每分钟均成交额 ÷ 前 5 日每分钟均额；盘中按已交易分钟数折算，收盘后=成交额比值；≥1 为放量 */
+  volumeRatio: string | null;
 }
 
 export interface IndexSeriesDTO {
@@ -304,6 +314,61 @@ export interface FundEstimateDTO {
   asOf: string | null;
   estChangePct: string | null;
   coveragePct: string | null;
+}
+
+export type SentimentLevel = 'extreme_fear' | 'fear' | 'neutral' | 'greed' | 'extreme_greed';
+
+/** 市场情绪子项：value 为指标读数（如「-3.21%」），score 为映射后的 0-100 分 */
+export interface SentimentComponentDTO {
+  key: string;
+  label: string;
+  value: string;
+  score: number;
+}
+
+export interface SentimentPointDTO {
+  date: string;
+  score: number;
+}
+
+/** 市场情绪（恐贪指数，自算）：全部来自沪深300真实收盘价的客观统计 */
+export interface MarketSentimentDTO {
+  asOf: string | null;
+  score: number | null;
+  level: SentimentLevel;
+  levelLabel: string;
+  components: SentimentComponentDTO[];
+  /** 最近 60 个交易日分数序列（由历史行情复算） */
+  history: SentimentPointDTO[];
+  note: string;
+}
+
+/* ---------- 股债性价比（FED 模型） ---------- */
+
+/** ERP 历史点：erp 为盈利收益率 − 国债收益率（百分点） */
+export interface ValuationPointDTO {
+  date: string;
+  erp: string;
+  bondYield: string;
+}
+
+export interface MarketValuationDTO {
+  asOf: string | null;
+  indexName: string;
+  /** 指数市盈率（中证官网官方口径） */
+  pe: string | null;
+  /** 盈利收益率 = 100/PE（%） */
+  earningsYieldPct: string | null;
+  /** 10 年期国债到期收益率（%） */
+  bondYieldPct: string | null;
+  /** 股债利差 ERP = 盈利收益率 − 国债收益率（百分点） */
+  erpPct: string | null;
+  /** 当前 ERP 在全部入库历史中的分位（0-100），样本不足时为 null */
+  erpPercentile: string | null;
+  sampleCount: number;
+  /** 最近约 1 年 ERP 序列（升序） */
+  history: ValuationPointDTO[];
+  note: string;
 }
 
 /** 调仓对比：按报告期保留的快照序列，最新在前（最多 4 期） */

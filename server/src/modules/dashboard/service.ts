@@ -1,6 +1,7 @@
 import { holdingsService } from '../holdings/service.js';
 import { alertsService } from '../alerts/service.js';
 import { pool } from '../../db/pool.js';
+import { shanghaiClock, elapsedTradingMinutes, FULL_TRADING_MINUTES } from '../../lib/tradingTime.js';
 import type { DashboardDTO, IndexQuoteDTO, IndexSeriesDTO, IntradayEstimateDTO, PortfolioIntradayDTO } from '../../contracts/index.js';
 
 const DASHBOARD_INDEX_CODES = ['000001', '000300', '000905', '399006'];
@@ -17,19 +18,67 @@ export const dashboardService = {
       holdingsService.getPortfolioSeries(userId),
     ]);
 
-    const indexRows = await pool.query(
-      `SELECT DISTINCT ON (index_code) index_code, index_name, trade_date, close::text, change_pct::text
-       FROM index_quotes WHERE index_code = ANY($1)
+    // 每只指数最近 6 条（当日 + 前 5 日），用于当日快照与量比/换手率计算
+    const indexRows = await pool.query<{
+      index_code: string;
+      index_name: string;
+      trade_date: Date;
+      close: string;
+      change_pct: string | null;
+      amount: string | null;
+      turnover_rate: string | null;
+      amplitude: string | null;
+    }>(
+      `SELECT index_code, index_name, trade_date, close::text, change_pct::text, amount::text, turnover_rate::text, amplitude::text
+       FROM (
+         SELECT index_code, index_name, trade_date, close, change_pct, amount, turnover_rate, amplitude,
+                ROW_NUMBER() OVER (PARTITION BY index_code ORDER BY trade_date DESC) AS rn
+         FROM index_quotes WHERE index_code = ANY($1)
+       ) t
+       WHERE rn <= 6
        ORDER BY index_code, trade_date DESC`,
       [DASHBOARD_INDEX_CODES]
     );
-    const indices: IndexQuoteDTO[] = indexRows.rows.map((r) => ({
-      indexCode: r.index_code,
-      indexName: r.index_name,
-      tradeDate: new Date(r.trade_date).toISOString().slice(0, 10),
-      close: r.close,
-      changePct: r.change_pct,
-    }));
+    const byIndex = new Map<string, typeof indexRows.rows>();
+    for (const r of indexRows.rows) {
+      const list = byIndex.get(r.index_code) ?? [];
+      list.push(r);
+      byIndex.set(r.index_code, list);
+    }
+    const shanghaiDate = shanghaiClock().date;
+    const elapsedMin = elapsedTradingMinutes();
+    const indices: IndexQuoteDTO[] = [...byIndex.values()].map((rows) => {
+      const latest = rows[0]!;
+      // 量比 = 今日每分钟均成交额 ÷ 前 5 日每分钟均成交额。
+      // 收盘后当日分钟数为 240，退化为「今日成交额 ÷ 前 5 日均额」；盘中按已交易分钟数折算，为真实量比口径。
+      let volumeRatio: string | null = null;
+      const todayAmount = latest.amount !== null ? Number(latest.amount) : null;
+      const prevAmounts = rows.slice(1, 6).map((r) => (r.amount !== null ? Number(r.amount) : null));
+      if (
+        todayAmount !== null &&
+        prevAmounts.length >= 2 &&
+        prevAmounts.every((v) => v !== null && v > 0)
+      ) {
+        const known = prevAmounts as number[];
+        const avg = known.reduce((a, b) => a + b, 0) / known.length;
+        if (avg > 0) {
+          const isToday = new Date(latest.trade_date).toISOString().slice(0, 10) === shanghaiDate;
+          const minutes = isToday && elapsedMin > 0 && elapsedMin < FULL_TRADING_MINUTES ? elapsedMin : FULL_TRADING_MINUTES;
+          volumeRatio = ((todayAmount / minutes) / (avg / FULL_TRADING_MINUTES)).toFixed(2);
+        }
+      }
+      return {
+        indexCode: latest.index_code,
+        indexName: latest.index_name,
+        tradeDate: new Date(latest.trade_date).toISOString().slice(0, 10),
+        close: latest.close,
+        changePct: latest.change_pct ?? '0',
+        amount: latest.amount,
+        turnoverRate: latest.turnover_rate,
+        amplitude: latest.amplitude,
+        volumeRatio,
+      };
+    });
 
     // 每个指数最近 60 条序列，供迷你走势图；SQL 内截断，避免随历史增长全表返回
     const seriesRows = await pool.query(

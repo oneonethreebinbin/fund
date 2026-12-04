@@ -3,7 +3,7 @@ import { transactionsRepository } from '../transactions/repository.js';
 import { holdingsRepository } from './repository.js';
 import { pool } from '../../db/pool.js';
 import { buildLedgers, summarizeLedgers } from '../../lib/ledger.js';
-import type { ConcentrationDTO, ContributionItemDTO, HoldingsSummaryDTO, IndustryWeightDTO, MonthlyReturnDTO, PeriodReturnDTO, PortfolioPointDTO, PortfolioSeriesDTO, TopStockDTO, YearlyReturnDTO } from '../../contracts/index.js';
+import type { ConcentrationDTO, ContributionItemDTO, HoldingsSummaryDTO, IndustryWeightDTO, MonthlyReturnDTO, PeriodReturnDTO, PortfolioPointDTO, PortfolioSeriesDTO, PositionItemDTO, TopStockDTO, YearlyReturnDTO } from '../../contracts/index.js';
 
 export const SUMMARY_CALCULATION_VERSION = 'ledger-v2';
 
@@ -37,16 +37,21 @@ export const holdingsService = {
     const ledgers = buildLedgers(txRows);
     /* 当日盈亏只看「最新净值日之前」就持有的份额：当日买入已按当日净值成交，不该再吃这一天的涨跌 */
     const sharesBeforeNav = buildSharesBeforeNav(txRows, navMap);
-    const { asOfDate, positions, totalCost, totalInvested, totalValue, dayProfit, totalReturn, totalReturnPct } =
-      summarizeLedgers(ledgers, navMap, fundMap, sharesBeforeNav);
+    const summary = summarizeLedgers(ledgers, navMap, fundMap, sharesBeforeNav);
+    /* 净值公布状态：以最近交易日为基准（指数行情缺失时退回组合 asOfDate，此时全部视为已确认） */
+    const referenceDay = (await holdingsRepository.getLatestTradeDate()) ?? summary.asOfDate;
+    const positions: PositionItemDTO[] = summary.positions.map((p) => ({
+      ...p,
+      navStatus: p.navDate !== null && referenceDay !== null && p.navDate >= referenceDay ? 'confirmed' : 'pending',
+    }));
     return {
-      asOfDate,
-      totalCost,
-      totalInvested,
-      totalValue,
-      totalReturn,
-      totalReturnPct,
-      dayProfit,
+      asOfDate: summary.asOfDate,
+      totalCost: summary.totalCost,
+      totalInvested: summary.totalInvested,
+      totalValue: summary.totalValue,
+      totalReturn: summary.totalReturn,
+      totalReturnPct: summary.totalReturnPct,
+      dayProfit: summary.dayProfit,
       positions,
     };
   },

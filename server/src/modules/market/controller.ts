@@ -1,8 +1,29 @@
 import { Router } from 'express';
 import { requireAuth, signSseTicket, verifyToken } from '../../middleware/auth.js';
+import { asyncHandler } from '../../lib/asyncHandler.js';
 import { marketHub } from '../../market/hub.js';
+import { marketSentimentService } from './sentiment.js';
+import { marketValuationService } from './valuation.js';
 
 export const marketRouter = Router();
+
+/** 恐贪指数（自算）：首页市场情绪氛围条数据源 */
+marketRouter.get(
+  '/sentiment',
+  requireAuth,
+  asyncHandler(async (_req, res) => {
+    res.json(await marketSentimentService.get());
+  })
+);
+
+/** 股债性价比（FED 模型）：沪深300 盈利收益率 − 10 年期国债收益率 */
+marketRouter.get(
+  '/valuation',
+  requireAuth,
+  asyncHandler(async (_req, res) => {
+    res.json(await marketValuationService.get());
+  })
+);
 
 /**
  * 签发 SSE 专用短时效 ticket：EventSource 不能自定义 Header、只能走 URL，

@@ -24,6 +24,12 @@ export const holdingsRepository = {
     return new Map(rows.map((r) => [r.code, { name: r.name, type: r.type }]));
   },
 
+  /** 最近交易日（以指数行情的最新日期为准；指数盘中即写入当日，净值要到晚间同步才确认） */
+  async getLatestTradeDate(): Promise<string | null> {
+    const { rows } = await pool.query<{ d: string | null }>('SELECT max(trade_date)::text AS d FROM index_quotes');
+    return rows[0]?.d ?? null;
+  },
+
   /** 最新报告期的全部重仓股（用于组合集中度穿透） */
   async getLatestHoldingsAll(): Promise<{ fund_code: string; report_date: Date; stock_code: string; stock_name: string | null; industry: string | null; weight: string | null }[]> {
     const { rows } = await pool.query(

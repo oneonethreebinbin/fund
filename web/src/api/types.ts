@@ -86,7 +86,7 @@ export interface TransactionDTO {
 }
 export interface PositionItemDTO {
   fundCode: string; fundName: string; fundType: FundType; shares: string; costBasis: string;
-  latestNav: string | null; navDate: string | null; marketValue: string | null;
+  latestNav: string | null; navDate: string | null; navStatus: 'confirmed' | 'pending'; marketValue: string | null;
   totalReturn: string | null; totalReturnPct: string | null; dailyReturnPct: string | null; dayProfit: string | null;
 }
 export interface HoldingsSummaryDTO {
@@ -95,6 +95,14 @@ export interface HoldingsSummaryDTO {
 }
 export interface IndustryWeightDTO { name: string; weight: string; }
 export interface TopStockDTO { stockCode: string; stockName: string; industry: string | null; weight: string; funds: string[]; }
+
+export type SentimentLevel = 'extreme_fear' | 'fear' | 'neutral' | 'greed' | 'extreme_greed';
+export interface SentimentComponentDTO { key: string; label: string; value: string; score: number; }
+export interface SentimentPointDTO { date: string; score: number; }
+export interface MarketSentimentDTO {
+  asOf: string | null; score: number | null; level: SentimentLevel; levelLabel: string;
+  components: SentimentComponentDTO[]; history: SentimentPointDTO[]; note: string;
+}
 export interface ConcentrationDTO {
   asOfReportDate: string | null; byIndustry: IndustryWeightDTO[]; topStocks: TopStockDTO[];
   topIndustryPct: string | null; coverageNote: string;
@@ -108,7 +116,17 @@ export interface AlertEventDTO {
   state: 'entered' | 'exited'; payload: Record<string, unknown>; triggeredAt: string;
   deliveries: { channel: string; status: string; attempts: number }[];
 }
-export interface IndexQuoteDTO { indexCode: string; indexName: string; tradeDate: string; close: string; changePct: string; }
+export interface IndexQuoteDTO {
+  indexCode: string; indexName: string; tradeDate: string; close: string; changePct: string;
+  /** 当日成交额（元），存量历史未回填时为 null */
+  amount: string | null;
+  /** 当日换手率（%），存量历史未回填时为 null */
+  turnoverRate: string | null;
+  /** 当日振幅（%），存量历史未回填时为 null */
+  amplitude: string | null;
+  /** 量比：今日每分钟均成交额 ÷ 前 5 日每分钟均额，≥1 为放量，<1 为缩量 */
+  volumeRatio: string | null;
+}
 export interface IndexSeriesDTO { indexCode: string; indexName: string; changePct: string | null; points: { date: string; close: string }[]; }
 export interface BenchmarkSeriesDTO {
   code: string; benchmarkIndexCode: string | null;
@@ -169,6 +187,23 @@ export interface FundHoldingsDTO {
   fundCode: string; reportDate: string | null;
   items: { stockCode: string; stockName: string; industry: string | null; weight: string | null }[];
 }
+/* ---------- 股债性价比（FED 模型） ---------- */
+
+export interface ValuationPointDTO { date: string; erp: string; bondYield: string; }
+
+export interface MarketValuationDTO {
+  asOf: string | null;
+  indexName: string;
+  pe: string | null;
+  earningsYieldPct: string | null;
+  bondYieldPct: string | null;
+  erpPct: string | null;
+  erpPercentile: string | null;
+  sampleCount: number;
+  history: ValuationPointDTO[];
+  note: string;
+}
+
 /** 调仓对比：按报告期保留的快照序列，最新在前（最多 4 期） */
 export interface FundHoldingsHistoryDTO {
   fundCode: string;

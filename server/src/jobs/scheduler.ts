@@ -5,6 +5,7 @@ import { isTradingDate, isTradingSession } from './runJob.js';
 import { fetchNavJob, assertTradingDay } from './fetchNavJob.js';
 import { fetchIndexJob } from './fetchIndexJob.js';
 import { fetchIntradayJob } from './fetchIntradayJob.js';
+import { fetchValuationJob } from './fetchValuationJob.js';
 import { checkAlertJob } from './checkAlertJob.js';
 import { deliverOutboxJob } from './deliverOutboxJob.js';
 import { pruneJobRunsJob } from './pruneJobRunsJob.js';
@@ -31,6 +32,7 @@ export function startScheduler() {
       }
       await fetchNavJob();
       await fetchIndexJob();
+      await fetchValuationJob();
       await checkAlertJob();
     },
     { timezone: env.TZ }
@@ -55,4 +57,4 @@ export function startScheduler() {
   );
 }
 
-export { fetchNavJob, fetchIndexJob, fetchIntradayJob, checkAlertJob, deliverOutboxJob, isTradingDate };
+export { fetchNavJob, fetchIndexJob, fetchIntradayJob, fetchValuationJob, checkAlertJob, deliverOutboxJob, isTradingDate };
