@@ -171,10 +171,12 @@ export const dashboardService = {
   /**
    * 组合分时序列（当日分钟级）：从 intraday_points 取今天的基金估算点与沪深300点，
    * 按当前持仓市值加权到组合，与指数点按分钟对齐。
+   * 传 fundCode 时只聚合该基金（portfolioPct 即该基金的估算涨跌）。
    */
-  async getIntradaySeries(userId: number): Promise<PortfolioIntradaySeriesDTO> {
+  async getIntradaySeries(userId: number, fundCode?: string): Promise<PortfolioIntradaySeriesDTO> {
     const summary = await holdingsService.getSummary(userId);
-    const positions = summary.positions.filter((p) => Number(p.marketValue) > 0);
+    let positions = summary.positions.filter((p) => Number(p.marketValue) > 0);
+    if (fundCode) positions = positions.filter((p) => p.fundCode === fundCode);
     const fundCodes = positions.map((p) => p.fundCode);
     if (!fundCodes.length) return { asOf: null, points: [] };
 

@@ -94,7 +94,8 @@ export const api = {
     request<{ jobRunId: number | null; status: string; error: string | null }>('/api/sync', { method: 'POST', body: { target } }),
   syncStatus: () => request<SyncStatusDTO>('/api/sync/status'),
   dashboard: () => request<DashboardDTO>('/api/dashboard'),
-  intradaySeries: () => request<PortfolioIntradaySeriesDTO>('/api/dashboard/intraday-series'),
+  intradaySeries: (fundCode?: string) =>
+    request<PortfolioIntradaySeriesDTO>('/api/dashboard/intraday-series', { query: { fundCode } }),
   analysisOverview: () => request<PortfolioAnalyticsDTO>('/api/analysis/overview'),
 
   // 行情（SSE 短时效 ticket）

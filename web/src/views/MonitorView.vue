@@ -23,24 +23,32 @@ const analysis = ref<PortfolioAnalyticsDTO | null>(null);
 const lampRules = ref<AlertDTO[]>([]);
 const hot = ref<HotFundListDTO | null>(null);
 const intradaySeries = ref<PortfolioIntradaySeriesDTO | null>(null);
+/** 分时视图：空 = 本组合，否则为基金代码 */
+const selectedFund = ref('');
+
+/** 分时序列：按当前选择拉取；带选择快照防快速切换时旧响应覆盖新视图 */
+async function refreshSeries() {
+  const target = selectedFund.value;
+  const s = await api.intradaySeries(target || undefined);
+  if (selectedFund.value === target) intradaySeries.value = s;
+}
 
 const rootEl = ref<HTMLElement>();
 const isFullscreen = ref(false);
 
 async function load() {
   try {
-    const [d, rules, ana, hotList, series] = await Promise.all([
+    const [d, rules, ana, hotList] = await Promise.all([
       api.dashboard(),
       api.alerts(),
       api.analysisOverview(),
       api.hotFunds({ sort: 'm3', pageSize: 8 }),
-      api.intradaySeries(),
+      refreshSeries(),
     ]);
     data.value = d;
     lampRules.value = rules;
     analysis.value = ana;
     hot.value = hotList;
-    intradaySeries.value = series;
   } finally {
     loading.value = false;
   }
@@ -194,6 +202,11 @@ const trendOption = computed(() => {
 /* ---------- 组合分时（当日分钟级） ----------
    数据来自服务端分钟点表，随 30 秒轮询刷新；刻意不挂 SSE 帧，
    避免每 3 秒整块重绘（与上面 live 不写 data.value 同理）。 */
+const fenshiName = computed(() => {
+  if (!selectedFund.value) return '本组合';
+  return summary.value?.positions.find((p) => p.fundCode === selectedFund.value)?.fundName ?? selectedFund.value;
+});
+
 const fenshiAsOf = computed(() => {
   const asOf = intradaySeries.value?.asOf;
   if (!asOf) return null;
@@ -216,7 +229,7 @@ const fenshiOption = computed(() => {
     },
     legend: {
       top: 0, right: 0, itemWidth: 16,
-      data: hasHs300 ? ['本组合', '沪深300'] : ['本组合'],
+      data: hasHs300 ? [fenshiName.value, '沪深300'] : [fenshiName.value],
       textStyle: { color: '#51607a', fontSize: 12 },
     },
     xAxis: {
@@ -235,7 +248,7 @@ const fenshiOption = computed(() => {
     },
     series: [
       {
-        name: '本组合',
+        name: fenshiName.value,
         type: 'line',
         data: portfolioData,
         showSymbol: false,
@@ -265,6 +278,10 @@ const fenshiOption = computed(() => {
     ],
   };
 });
+
+function onFundChange() {
+  void refreshSeries();
+}
 
 /* ---------- 持仓表现：盘中估算优先，缺省回退净值口径 ---------- */
 const posRows = computed(() => {
@@ -350,11 +367,29 @@ const posRows = computed(() => {
             <p v-else class="empty-hint">暂无足够的净值数据，添加基金并同步后生成走势</p>
           </section>
           <section class="panel">
-            <h2 class="panel-title">
-              组合分时<span v-if="fenshiAsOf" class="fenshi-time num">截至 {{ fenshiAsOf }}</span>
-            </h2>
+            <div class="fenshi-head">
+              <h2 class="panel-title">{{ fenshiName }}分时<span v-if="fenshiAsOf" class="fenshi-time num">截至 {{ fenshiAsOf }}</span></h2>
+              <el-select
+                v-model="selectedFund"
+                class="fenshi-select"
+                :teleported="false"
+                size="small"
+                aria-label="选择分时视图"
+                @change="onFundChange"
+              >
+                <el-option label="本组合" value="" />
+                <el-option
+                  v-for="p in summary?.positions ?? []"
+                  :key="p.fundCode"
+                  :label="`${p.fundName} ${p.fundCode}`"
+                  :value="p.fundCode"
+                />
+              </el-select>
+            </div>
             <EChart v-if="fenshiOption" :option="fenshiOption" :height="236" />
-            <p v-else class="empty-hint">今日暂无分时数据，交易时段内每分钟自动累积</p>
+            <p v-else class="empty-hint">
+              {{ selectedFund ? '该基金今日暂无分时数据，交易时段内每分钟自动累积' : '今日暂无分时数据，交易时段内每分钟自动累积' }}
+            </p>
           </section>
           <div class="mon-split">
             <section class="panel">
@@ -560,8 +595,20 @@ const posRows = computed(() => {
 .empty-hint { margin: 8px 0; font-size: 13px; color: var(--ink-faint); }
 .page-empty { font-size: 15px; text-align: center; padding: 60px 0; }
 
-/* 分时面板标题里的更新时刻 */
+/* 分时面板标题行：标题 + 视图切换下拉 */
+.fenshi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fenshi-select { width: 190px; flex-shrink: 0; }
 .fenshi-time { margin-left: 10px; font-size: 11px; font-weight: 400; color: var(--ink-faint); letter-spacing: 0; }
+
+@media (max-width: 768px) {
+  .fenshi-head { flex-wrap: wrap; }
+  .fenshi-select { width: 100%; }
+}
 
 /* 信号灯墙 */
 .lamp-wall {
