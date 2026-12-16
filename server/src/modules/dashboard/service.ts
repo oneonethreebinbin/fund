@@ -196,15 +196,15 @@ export const dashboardService = {
       [fundCodes]
     );
 
-    // 按分钟对齐：同一任务事务内写入的时间戳一致，直接以 point_time 分组
-    const byTime = new Map<number, { time: string; portfolioNum: number; portfolioBase: number; hs300: number | null }>();
+    // 按分钟对齐：以上海时间 HH:mm 为桶，容忍同一分钟内的毫秒级时间戳差异
+    // （历史批次中基金/指数点的写入毫秒可能不同，按精确时间戳分组会把一分钟拆成多桶）
+    const byTime = new Map<string, { portfolioNum: number; portfolioBase: number; hs300: number | null; pointTime: number }>();
     const posMap = new Map(positions.map((p) => [p.fundCode, Number(p.marketValue)]));
     for (const r of rows.rows) {
-      const t = new Date(r.point_time).getTime();
-      let bucket = byTime.get(t);
+      let bucket = byTime.get(r.time_label);
       if (!bucket) {
-        bucket = { time: r.time_label, portfolioNum: 0, portfolioBase: 0, hs300: null };
-        byTime.set(t, bucket);
+        bucket = { portfolioNum: 0, portfolioBase: 0, hs300: null, pointTime: new Date(r.point_time).getTime() };
+        byTime.set(r.time_label, bucket);
       }
       if (r.entity_type === 'fund') {
         const mv = posMap.get(r.entity_code);
@@ -219,16 +219,16 @@ export const dashboardService = {
       }
     }
 
-    const times = [...byTime.keys()].sort((a, b) => a - b);
-    const points: IntradayMinutePointDTO[] = times.map((t) => {
-      const b = byTime.get(t)!;
+    const labels = [...byTime.keys()].sort();
+    const points: IntradayMinutePointDTO[] = labels.map((label) => {
+      const b = byTime.get(label)!;
       return {
-        time: b.time,
+        time: label,
         portfolioPct: b.portfolioBase > 0 ? (b.portfolioNum / b.portfolioBase).toFixed(4) : null,
         hs300Pct: b.hs300 !== null ? b.hs300.toFixed(4) : null,
       };
     });
-    const lastTime = times.length ? new Date(times[times.length - 1]!).toISOString() : null;
-    return { asOf: lastTime, points };
+    const lastBucket = labels.length ? byTime.get(labels[labels.length - 1]!) : null;
+    return { asOf: lastBucket ? new Date(lastBucket.pointTime).toISOString() : null, points };
   },
 };

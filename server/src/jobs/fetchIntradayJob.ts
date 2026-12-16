@@ -24,6 +24,9 @@ export async function fetchIntradayJob(): Promise<{ indices: number; estimated: 
     const failed: string[] = [];
     let indices = 0;
     let quotes = 0;
+    // 本轮分钟点统一时间戳：runJob 里每条 INSERT 是独立事务，now() 各取各值，
+    // 会把同一分钟的基金/指数点拆到不同毫秒上，分时图按时间戳对齐就会错位
+    const pointTs = new Date();
 
     // 1) 指数最新点位
     try {
@@ -41,14 +44,14 @@ export async function fetchIntradayJob(): Promise<{ indices: number; estimated: 
         );
         if (res.rowCount) indices += 1;
       }
-      // 同一事务内 now() 取事务起始时间，基金点与指数点的时间戳天然对齐
+      // 同一轮共用 pointTs，基金点与指数点精确对齐
       for (const q of live) {
         await client.query(
           `INSERT INTO intraday_points (entity_type, entity_code, point_time, change_pct)
-           VALUES ('index', $1, now(), $2)
+           VALUES ('index', $1, $2, $3)
            ON CONFLICT (entity_type, entity_code, point_time) DO UPDATE
              SET change_pct = EXCLUDED.change_pct`,
-          [q.code, q.changePct.toFixed(4)]
+          [q.code, pointTs, q.changePct.toFixed(4)]
         );
       }
     } catch (err) {
@@ -110,10 +113,10 @@ export async function fetchIntradayJob(): Promise<{ indices: number; estimated: 
         // 分钟点追加：主键含 point_time，同一分钟重复跑只覆盖值
         await client.query(
           `INSERT INTO intraday_points (entity_type, entity_code, point_time, change_pct)
-           VALUES ('fund', $1, now(), $2)
+           VALUES ('fund', $1, $2, $3)
            ON CONFLICT (entity_type, entity_code, point_time) DO UPDATE
              SET change_pct = EXCLUDED.change_pct`,
-          [fundCode, (weighted / 100).toFixed(4)]
+          [fundCode, pointTs, (weighted / 100).toFixed(4)]
         );
         estimated += 1;
       }
