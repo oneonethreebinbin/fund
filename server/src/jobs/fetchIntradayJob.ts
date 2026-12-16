@@ -14,7 +14,9 @@ interface HoldingRow {
  * 盘中行情任务（交易时段每分钟）：
  * 1) 抓四大指数最新点位，写入当日 index_quotes（覆盖当天收盘前的原值）；
  * 2) 抓最新报告期前十大重仓股的实时涨跌，按权重估算基金当日涨跌，
- *    结果写入 fund_intraday_estimates（官方净值披露前的近似值，非净值）。
+ *    结果写入 fund_intraday_estimates（官方净值披露前的近似值，非净值）；
+ * 3) 同一分钟快照追加到 intraday_points（基金估算 + 指数涨跌各一行），
+ *    供组合分时图回放全天曲线；并清理 2 天前的旧点。
  * 任务本身不判断交易时段，由调度器在盘中触发；手动同步可随时执行。
  */
 export async function fetchIntradayJob(): Promise<{ indices: number; estimated: number; quotes: number; failed: string[] }> {
@@ -38,6 +40,16 @@ export async function fetchIntradayJob(): Promise<{ indices: number; estimated: 
           [q.code, q.name, tradeDate, q.price, q.changePct]
         );
         if (res.rowCount) indices += 1;
+      }
+      // 同一事务内 now() 取事务起始时间，基金点与指数点的时间戳天然对齐
+      for (const q of live) {
+        await client.query(
+          `INSERT INTO intraday_points (entity_type, entity_code, point_time, change_pct)
+           VALUES ('index', $1, now(), $2)
+           ON CONFLICT (entity_type, entity_code, point_time) DO UPDATE
+             SET change_pct = EXCLUDED.change_pct`,
+          [q.code, q.changePct.toFixed(4)]
+        );
       }
     } catch (err) {
       logger.warn({ err }, '盘中指数行情抓取失败');
@@ -95,9 +107,20 @@ export async function fetchIntradayJob(): Promise<{ indices: number; estimated: 
                  updated_at = now()`,
           [fundCode, (weighted / 100).toFixed(4), coverage.toFixed(2)]
         );
+        // 分钟点追加：主键含 point_time，同一分钟重复跑只覆盖值
+        await client.query(
+          `INSERT INTO intraday_points (entity_type, entity_code, point_time, change_pct)
+           VALUES ('fund', $1, now(), $2)
+           ON CONFLICT (entity_type, entity_code, point_time) DO UPDATE
+             SET change_pct = EXCLUDED.change_pct`,
+          [fundCode, (weighted / 100).toFixed(4)]
+        );
         estimated += 1;
       }
     }
+
+    // 只保留最近 2 天：分时图只需当日，留一天余量便于排查
+    await client.query(`DELETE FROM intraday_points WHERE point_time < now() - interval '2 days'`);
 
     return { result: { indices, estimated, quotes, failed }, watermark: { lastFetchAt: new Date().toISOString() } };
   }).then((r) => r.result ?? { indices: 0, estimated: 0, quotes: 0, failed: [] });

@@ -398,6 +398,21 @@ export interface PortfolioIntradayDTO {
   funds: IntradayEstimateDTO[];
 }
 
+/** 盘中分钟点：分时图单点。时间为上海时间的 HH:mm */
+export interface IntradayMinutePointDTO {
+  time: string;
+  /** 组合按持仓市值加权的估算涨跌（%），该分钟无估算数据时为 null */
+  portfolioPct: string | null;
+  /** 沪深300 相对昨收涨跌（%），无行情数据时为 null */
+  hs300Pct: string | null;
+}
+
+export interface PortfolioIntradaySeriesDTO {
+  /** 最新分钟点时间（ISO），无数据时为 null */
+  asOf: string | null;
+  points: IntradayMinutePointDTO[];
+}
+
 export interface SyncStatusDTO {
   lastRuns: { jobName: string; status: string; startedAt: string; finishedAt: string | null; error: string | null }[];
   fundNavAsOf: string | null;

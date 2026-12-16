@@ -40,6 +40,7 @@ declare module 'vue' {
     ElTabs: typeof import('element-plus/es/components/tabs/index')['ElTabs']
     ElTag: typeof import('element-plus/es/components/tag/index')['ElTag']
     ElTooltip: typeof import('element-plus/es/components/tooltip/index')['ElTooltip']
+    MetricTip: typeof import('./components/MetricTip.vue')['default']
     NavChart: typeof import('./components/NavChart.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']

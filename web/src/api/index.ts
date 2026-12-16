@@ -2,7 +2,7 @@ import { request, getToken, apiUrl } from './http';
 import type {
   AddFundResultDTO, AlertDTO, AlertEventDTO, AnalyticsDTO, AuthResponseDTO, BenchmarkSeriesDTO, ConcentrationDTO, DashboardDTO,
   DcaGenerateResultDTO, DcaOrderDTO, DcaPlanDTO, DigestDTO,
-  FundDTO, FundEstimateDTO, FundHoldingsDTO, FundHoldingsHistoryDTO, FundProfileDTO, FundSearchResultDTO, HoldingsSummaryDTO, HotFundListDTO, MarketSentimentDTO, MarketValuationDTO, NavHistoryDTO, PortfolioAnalyticsDTO, PublicUserDTO, SyncStatusDTO, TransactionDTO,
+  FundDTO, FundEstimateDTO, FundHoldingsDTO, FundHoldingsHistoryDTO, FundProfileDTO, FundSearchResultDTO, HoldingsSummaryDTO, HotFundListDTO, MarketSentimentDTO, MarketValuationDTO, NavHistoryDTO, PortfolioAnalyticsDTO, PortfolioIntradaySeriesDTO, PublicUserDTO, SyncStatusDTO, TransactionDTO,
 } from './types';
 
 /** 二进制下载：CSV 导出走原生 fetch，避免 JSON 解析 */
@@ -94,6 +94,7 @@ export const api = {
     request<{ jobRunId: number | null; status: string; error: string | null }>('/api/sync', { method: 'POST', body: { target } }),
   syncStatus: () => request<SyncStatusDTO>('/api/sync/status'),
   dashboard: () => request<DashboardDTO>('/api/dashboard'),
+  intradaySeries: () => request<PortfolioIntradaySeriesDTO>('/api/dashboard/intraday-series'),
   analysisOverview: () => request<PortfolioAnalyticsDTO>('/api/analysis/overview'),
 
   // 行情（SSE 短时效 ticket）

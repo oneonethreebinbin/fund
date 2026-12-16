@@ -171,6 +171,14 @@ export interface IntradayEstimateDTO extends FundEstimateDTO { fundName: string;
 export interface PortfolioIntradayDTO {
   asOf: string | null; estChangePct: string | null; funds: IntradayEstimateDTO[];
 }
+/** 盘中分钟点：分时图单点，时间为上海时间 HH:mm */
+export interface IntradayMinutePointDTO {
+  time: string; portfolioPct: string | null; hs300Pct: string | null;
+}
+/** 组合分时序列（当日分钟级） */
+export interface PortfolioIntradaySeriesDTO {
+  asOf: string | null; points: IntradayMinutePointDTO[];
+}
 /** SSE 推送帧：指数点位 + 各基金盘中估算（3 秒一帧） */
 export interface MarketSnapshotDTO {
   asOf: string;

@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { FullScreen, Refresh } from '@element-plus/icons-vue';
 import { api } from '@/api';
-import type { AlertDTO, DashboardDTO, HotFundListDTO, PortfolioAnalyticsDTO, PortfolioIntradayDTO } from '@/api/types';
+import type { AlertDTO, DashboardDTO, HotFundListDTO, PortfolioAnalyticsDTO, PortfolioIntradayDTO, PortfolioIntradaySeriesDTO } from '@/api/types';
 import { FUND_TYPE_LABEL, fmtAmountYi, fmtDate, fmtMoney, fmtNum, fmtPct, toneClass, volumeLevel } from '@/utils/format';
 import { useMarketStream } from '@/composables/useMarketStream';
 import SignalLamp from '@/components/SignalLamp.vue';
@@ -22,22 +22,25 @@ const data = ref<DashboardDTO | null>(null);
 const analysis = ref<PortfolioAnalyticsDTO | null>(null);
 const lampRules = ref<AlertDTO[]>([]);
 const hot = ref<HotFundListDTO | null>(null);
+const intradaySeries = ref<PortfolioIntradaySeriesDTO | null>(null);
 
 const rootEl = ref<HTMLElement>();
 const isFullscreen = ref(false);
 
 async function load() {
   try {
-    const [d, rules, ana, hotList] = await Promise.all([
+    const [d, rules, ana, hotList, series] = await Promise.all([
       api.dashboard(),
       api.alerts(),
       api.analysisOverview(),
       api.hotFunds({ sort: 'm3', pageSize: 8 }),
+      api.intradaySeries(),
     ]);
     data.value = d;
     lampRules.value = rules;
     analysis.value = ana;
     hot.value = hotList;
+    intradaySeries.value = series;
   } finally {
     loading.value = false;
   }
@@ -188,6 +191,81 @@ const trendOption = computed(() => {
   };
 });
 
+/* ---------- 组合分时（当日分钟级） ----------
+   数据来自服务端分钟点表，随 30 秒轮询刷新；刻意不挂 SSE 帧，
+   避免每 3 秒整块重绘（与上面 live 不写 data.value 同理）。 */
+const fenshiAsOf = computed(() => {
+  const asOf = intradaySeries.value?.asOf;
+  if (!asOf) return null;
+  return new Date(asOf).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
+});
+
+const fenshiOption = computed(() => {
+  const pts = intradaySeries.value?.points ?? [];
+  if (pts.length < 2) return null;
+  const portfolioData = pts.map((p) => (p.portfolioPct === null ? null : Number(p.portfolioPct)));
+  const hs300Data = pts.map((p) => (p.hs300Pct === null ? null : Number(p.hs300Pct)));
+  const hasHs300 = hs300Data.some((v) => v !== null);
+  const zeroAxis = { min: (v: { min: number }) => Math.min(0, v.min), max: (v: { max: number }) => Math.max(0, v.max) };
+  return {
+    grid: { left: 8, right: 12, top: 30, bottom: 8, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      ...TOOLTIP,
+      valueFormatter: (v: number) => (typeof v === 'number' ? `${v.toFixed(2)}%` : '--'),
+    },
+    legend: {
+      top: 0, right: 0, itemWidth: 16,
+      data: hasHs300 ? ['本组合', '沪深300'] : ['本组合'],
+      textStyle: { color: '#51607a', fontSize: 12 },
+    },
+    xAxis: {
+      type: 'category',
+      data: pts.map((p) => p.time),
+      axisLine: { lineStyle: { color: '#d6deea' } },
+      axisLabel: AXIS_TEXT,
+      axisTick: { show: false },
+      boundaryGap: false,
+    },
+    yAxis: {
+      type: 'value',
+      ...zeroAxis,
+      splitLine: SPLIT_LINE,
+      axisLabel: { ...AXIS_TEXT, fontSize: 12, formatter: (v: number) => `${v.toFixed(2)}%` },
+    },
+    series: [
+      {
+        name: '本组合',
+        type: 'line',
+        data: portfolioData,
+        showSymbol: false,
+        connectNulls: true,
+        lineStyle: softLine('#2e5be6'),
+        itemStyle: { color: '#2e5be6' },
+        areaStyle: areaFill('#2e5be6', 0.12),
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          label: { show: false },
+          lineStyle: { color: '#b9c5da', type: 'dashed' as const, width: 1 },
+          data: [{ yAxis: 0 }],
+        },
+      },
+      ...(hasHs300
+        ? [{
+            name: '沪深300',
+            type: 'line',
+            data: hs300Data,
+            showSymbol: false,
+            connectNulls: true,
+            lineStyle: { color: '#0ea5a0', width: 2, type: 'dashed' as const },
+            itemStyle: { color: '#0ea5a0' },
+          }]
+        : []),
+    ],
+  };
+});
+
 /* ---------- 持仓表现：盘中估算优先，缺省回退净值口径 ---------- */
 const posRows = computed(() => {
   const estMap = new Map((intraday.value?.funds ?? []).map((f) => [f.fundCode, f]));
@@ -270,6 +348,13 @@ const posRows = computed(() => {
             <h2 class="panel-title">组合走势 vs 沪深300</h2>
             <EChart v-if="trendOption" :option="trendOption" :height="272" />
             <p v-else class="empty-hint">暂无足够的净值数据，添加基金并同步后生成走势</p>
+          </section>
+          <section class="panel">
+            <h2 class="panel-title">
+              组合分时<span v-if="fenshiAsOf" class="fenshi-time num">截至 {{ fenshiAsOf }}</span>
+            </h2>
+            <EChart v-if="fenshiOption" :option="fenshiOption" :height="236" />
+            <p v-else class="empty-hint">今日暂无分时数据，交易时段内每分钟自动累积</p>
           </section>
           <div class="mon-split">
             <section class="panel">
@@ -474,6 +559,9 @@ const posRows = computed(() => {
 
 .empty-hint { margin: 8px 0; font-size: 13px; color: var(--ink-faint); }
 .page-empty { font-size: 15px; text-align: center; padding: 60px 0; }
+
+/* 分时面板标题里的更新时刻 */
+.fenshi-time { margin-left: 10px; font-size: 11px; font-weight: 400; color: var(--ink-faint); letter-spacing: 0; }
 
 /* 信号灯墙 */
 .lamp-wall {

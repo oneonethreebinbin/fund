@@ -2,7 +2,7 @@ import { holdingsService } from '../holdings/service.js';
 import { alertsService } from '../alerts/service.js';
 import { pool } from '../../db/pool.js';
 import { shanghaiClock, elapsedTradingMinutes, FULL_TRADING_MINUTES } from '../../lib/tradingTime.js';
-import type { DashboardDTO, IndexQuoteDTO, IndexSeriesDTO, IntradayEstimateDTO, PortfolioIntradayDTO } from '../../contracts/index.js';
+import type { DashboardDTO, IndexQuoteDTO, IndexSeriesDTO, IntradayEstimateDTO, PortfolioIntradayDTO, PortfolioIntradaySeriesDTO, IntradayMinutePointDTO } from '../../contracts/index.js';
 
 const DASHBOARD_INDEX_CODES = ['000001', '000300', '000905', '399006'];
 const INDEX_SERIES_POINTS = 60;
@@ -166,5 +166,69 @@ export const dashboardService = {
       estChangePct: weightedBase > 0 ? (weighted / weightedBase).toFixed(4) : null,
       funds,
     };
+  },
+
+  /**
+   * 组合分时序列（当日分钟级）：从 intraday_points 取今天的基金估算点与沪深300点，
+   * 按当前持仓市值加权到组合，与指数点按分钟对齐。
+   */
+  async getIntradaySeries(userId: number): Promise<PortfolioIntradaySeriesDTO> {
+    const summary = await holdingsService.getSummary(userId);
+    const positions = summary.positions.filter((p) => Number(p.marketValue) > 0);
+    const fundCodes = positions.map((p) => p.fundCode);
+    if (!fundCodes.length) return { asOf: null, points: [] };
+
+    // 只取当日： 上海时区的今天零点起的行；基金点限定持仓代码，指数点只取沪深300
+    const rows = await pool.query<{
+      entity_type: string;
+      entity_code: string;
+      time_label: string;
+      point_time: Date;
+      change_pct: string | null;
+    }>(
+      `SELECT entity_type, entity_code,
+              to_char(point_time AT TIME ZONE 'Asia/Shanghai', 'HH24:MI') AS time_label,
+              point_time, change_pct::text
+       FROM intraday_points
+       WHERE point_time >= date_trunc('day', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai'
+         AND ((entity_type = 'fund' AND entity_code = ANY($1)) OR (entity_type = 'index' AND entity_code = '000300'))
+       ORDER BY point_time`,
+      [fundCodes]
+    );
+
+    // 按分钟对齐：同一任务事务内写入的时间戳一致，直接以 point_time 分组
+    const byTime = new Map<number, { time: string; portfolioNum: number; portfolioBase: number; hs300: number | null }>();
+    const posMap = new Map(positions.map((p) => [p.fundCode, Number(p.marketValue)]));
+    for (const r of rows.rows) {
+      const t = new Date(r.point_time).getTime();
+      let bucket = byTime.get(t);
+      if (!bucket) {
+        bucket = { time: r.time_label, portfolioNum: 0, portfolioBase: 0, hs300: null };
+        byTime.set(t, bucket);
+      }
+      if (r.entity_type === 'fund') {
+        const mv = posMap.get(r.entity_code);
+        const pct = r.change_pct !== null ? Number(r.change_pct) : null;
+        // 该基金这一分钟没有估算（如重仓股拉取失败）时不计入加权基数，避免拉低整体
+        if (mv !== undefined && pct !== null && Number.isFinite(pct)) {
+          bucket.portfolioNum += mv * pct;
+          bucket.portfolioBase += mv;
+        }
+      } else if (r.entity_type === 'index' && r.change_pct !== null) {
+        bucket.hs300 = Number(r.change_pct);
+      }
+    }
+
+    const times = [...byTime.keys()].sort((a, b) => a - b);
+    const points: IntradayMinutePointDTO[] = times.map((t) => {
+      const b = byTime.get(t)!;
+      return {
+        time: b.time,
+        portfolioPct: b.portfolioBase > 0 ? (b.portfolioNum / b.portfolioBase).toFixed(4) : null,
+        hs300Pct: b.hs300 !== null ? b.hs300.toFixed(4) : null,
+      };
+    });
+    const lastTime = times.length ? new Date(times[times.length - 1]!).toISOString() : null;
+    return { asOf: lastTime, points };
   },
 };
